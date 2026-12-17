@@ -35,7 +35,8 @@ observed result. A count of speaker changes alone cannot establish accuracy.
 - `Studio.swift` controls sessions. `Dictation.swift` manages shortcuts and
   paste operations. `Subtitles.swift` and `Replay.swift` handle replay.
 - `DownEcho.swift`, `Controls.swift` and `Design.swift` contain the SwiftUI
-  and AppKit views. `StatusMenu.swift` owns the menu bar item.
+  and AppKit views. `TranscriptLayout.swift` groups consecutive cues for display.
+  `StatusMenu.swift` owns the menu bar item.
 - `Localization.swift` selects the UI language independently of the model.
   Use `L("…")` for built-in text. Keep keys and placeholders in sync across
   `Resources/{ja,en}.lproj`. Keep preference values and subtitle parsing

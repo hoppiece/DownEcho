@@ -61,12 +61,16 @@ final class Replay: ObservableObject {
         playing = false
     }
 
-    func from(_ row: Line, in clip: MediaClip, repeating: Bool = false) {
+    func from(_ row: Line, in clip: MediaClip, repeating: Bool = false, through end: Double? = nil) {
         let keepLoop = repeating || loop != nil
         if selected?.id != clip.id && !select(clip) { return }
         guard let cue = clip.cues.first(where: { $0.id == row.id }) else { return }
         preferred = cue.id
-        loop = keepLoop ? cue : nil
+        if keepLoop, let end {
+            loop = MediaClip.Cue(id: cue.id, start: cue.start, end: max(cue.end, end - clip.origin))
+        } else {
+            loop = keepLoop ? cue : nil
+        }
         seek(cue.start)
         play()
     }

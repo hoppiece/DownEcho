@@ -87,7 +87,7 @@ if [[ "$MODE" != app ]]; then
     optimization="-Onone"
     if [[ "$MODE" == test ]]; then optimization="-O"; fi
     compileSwift "$optimization" -F "$FW" -framework CTranscribe -Xlinker -rpath -Xlinker "$FW" \
-        Sources/{Localization,Capture,Engine,Speakers,Pipeline,Recording,Subtitles,Dictation}.swift Tests/*.swift -o "$temp/tests"
+        Sources/{Localization,Capture,Engine,Speakers,Pipeline,TranscriptLayout,Recording,Subtitles,Dictation}.swift Tests/*.swift -o "$temp/tests"
     if [[ "$MODE" == unit ]]; then
         "$temp/tests" --unit
     else

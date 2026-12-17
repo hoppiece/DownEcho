@@ -77,7 +77,7 @@ private struct RecordingLight: View {
             .opacity(pulse && !reduceMotion ? 0.3 : 1)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.75).repeatForever(), value: pulse)
             .onAppear { pulse = true }
-            .accessibilityLabel(L("録音中"))
+            .accessibilityHidden(true)
     }
 }
 
@@ -114,10 +114,16 @@ private struct RecorderBar: View {
             } else if !studio.canToggle {
                 ProgressView().controlSize(.small)
             }
+            if studio.recording && studio.phase == .live {
+                HStack(spacing: 6) {
+                    Text(L("録音中")).foregroundStyle(.secondary)
+                    RecordingLight()
+                }.fixedSize()
+            }
             if let notice = studio.notice {
                 Text(notice).foregroundStyle(.secondary).lineLimit(1).layoutPriority(1)
-            } else if studio.phase == .live || studio.phase == .reading {
-                Text(studio.wantsInsertion ? L("音声入力中") : (studio.recording ? L("録音中") : studio.phase.title)).foregroundStyle(.secondary)
+            } else if (studio.phase == .live && !studio.recording) || studio.phase == .reading {
+                Text(studio.wantsInsertion ? L("音声入力中") : studio.phase.title).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
             if !studio.lines.isEmpty && studio.notice == nil {
@@ -125,9 +131,6 @@ private struct RecorderBar: View {
                     .foregroundStyle(.secondary).lineLimit(1)
             }
             PerformanceView(statistics: statistics).id(studio.interfaceLanguage).font(.callout).foregroundStyle(.secondary).layoutPriority(-1)
-            if studio.recording && studio.phase == .live {
-                RecordingLight()
-            }
             Button { studio.toggle() } label: {
                 if studio.canToggle {
                     Label(action, systemImage: studio.busy ? "stop.fill" : (studio.keepAudio ? "record.circle" : "waveform"))

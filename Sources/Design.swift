@@ -5,29 +5,50 @@ import SwiftUI
 struct TranscriptView: View {
     @ObservedObject var studio: Studio
     @ObservedObject var cursor: PlaybackCursor
-    @State private var editing: Line?
-    @State private var draft = ""
+    @State private var editing: TranscriptBlock?
+    @State private var drafts = [Line]()
 
     var body: some View {
-        TranscriptTable(studio: studio, cursor: cursor) { row in
-            draft = row.text
-            editing = row
+        TranscriptTable(studio: studio, cursor: cursor) { block in
+            drafts = block.lines
+            editing = block
         }
-        .sheet(item: $editing) { row in
+        .sheet(item: $editing) { block in
             VStack(alignment: .leading, spacing: 14) {
                 Text(L("発話を編集")).font(.headline)
-                if studio.replay.selected?.id == row.session {
+                if studio.replay.selected?.id == block.first.session {
                     EditPlayback(replay: studio.replay)
                 }
-                TextEditor(text: $draft).font(.body)
-                    .frame(minWidth: 360, idealWidth: 430, minHeight: 120, idealHeight: 145)
-                    .border(Color(nsColor: .separatorColor))
+                if drafts.count == 1 {
+                    TextEditor(text: $drafts[0].text).font(.body)
+                        .frame(minWidth: 360, idealWidth: 430, minHeight: 120, idealHeight: 145)
+                        .border(Color(nsColor: .separatorColor))
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach($drafts) { $line in
+                                HStack(alignment: .firstTextBaseline) {
+                                    let stamp = line.time(absolute: studio.absolute)
+                                    if studio.clips.contains(where: { $0.id == line.session }) {
+                                        Button { studio.play(line) } label: {
+                                            Label(stamp, systemImage: "play.fill").labelStyle(.titleAndIcon)
+                                        }.buttonStyle(.link).help(L("ここから再生"))
+                                    } else {
+                                        Text(stamp).foregroundStyle(.secondary)
+                                    }
+                                    TextField("", text: $line.text, axis: .vertical)
+                                        .textFieldStyle(.roundedBorder).accessibilityLabel(stamp)
+                                }.monospacedDigit()
+                            }
+                        }.padding(4)
+                    }.frame(width: 470, height: min(310, CGFloat(drafts.count * 72)))
+                }
                 HStack {
                     Spacer()
                     Button(L("キャンセル")) { editing = nil }.keyboardShortcut(.cancelAction)
-                    Button(L("変更")) { studio.replace(row, with: draft); editing = nil }
+                    Button(L("変更")) { studio.replace(drafts); editing = nil }
                         .keyboardShortcut(.defaultAction)
-                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(drafts.contains { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
                 }
             }.padding(20)
         }
@@ -80,7 +101,7 @@ private struct SpeakerEditor: View {
 private struct TranscriptTable: NSViewRepresentable {
     @ObservedObject var studio: Studio
     @ObservedObject var cursor: PlaybackCursor
-    let edit: (Line) -> Void
+    let edit: (TranscriptBlock) -> Void
     func makeNSView(context: Context) -> TranscriptPanel { TranscriptPanel() }
     func updateNSView(_ panel: TranscriptPanel, context: Context) {
         panel.update(studio, cursor: cursor, edit: edit)
@@ -113,9 +134,16 @@ private enum RowStyle {
         .font: font, .paragraphStyle: paragraph, .foregroundColor: NSColor.labelColor
     ]
     static let provisional = regular.merging([.foregroundColor: NSColor.secondaryLabelColor]) { _, new in new }
-    static func body(_ text: String, preview: Bool) -> NSAttributedString {
-        NSAttributedString(string: text.isEmpty ? L("未認識") : text,
-                           attributes: preview || text.isEmpty ? provisional : regular)
+    static func body(_ block: TranscriptBlock, active: Set<UUID> = []) -> NSAttributedString {
+        if block.text.isEmpty { return NSAttributedString(string: L("未認識"), attributes: provisional) }
+        let body = NSMutableAttributedString(string: block.text, attributes: regular)
+        for (line, range) in zip(block.lines, block.ranges) {
+            if line.preview { body.setAttributes(provisional, range: range) }
+            if block.lines.count > 1 && active.contains(line.id) {
+                body.addAttribute(.backgroundColor, value: NSColor.controlAccentColor.withAlphaComponent(0.22), range: range)
+            }
+        }
+        return body
     }
     static func field() -> NSTextField {
         let text = NSTextField(wrappingLabelWithString: "")
@@ -147,7 +175,9 @@ private final class TranscriptCell: NSTableCellView {
     private var busy = false
     private var hasMedia = false
     private var language: AppLanguage?
-    private var line: Line?
+    private var block: TranscriptBlock?
+    private var line: Line? { block?.first }
+    private var highlighted = Set<UUID>()
     private weak var host: TranscriptPanel?
 
     init() {
@@ -185,21 +215,24 @@ private final class TranscriptCell: NSTableCellView {
         button.toolTip = title
     }
 
-    func configure(_ row: Line, in panel: TranscriptPanel) {
+    func configure(_ next: TranscriptBlock, in panel: TranscriptPanel) {
         guard let studio = panel.studio else { return }
+        let row = next.first
         host = panel
         busy = studio.busy
         hasMedia = panel.media.contains(row.session)
-        active = panel.active.contains(row.id)
+        let playing = panel.active.intersection(next.lines.map(\.id))
+        active = !playing.isEmpty
         if language != studio.interfaceLanguage {
             setSymbol(copyButton, "doc.on.doc", L("発話をコピー"))
             setSymbol(pencil, "pencil", L("編集"))
         }
-        if line?.text != row.text || line?.preview != row.preview || language != studio.interfaceLanguage {
+        if block?.lines != next.lines || playing != highlighted || language != studio.interfaceLanguage {
             language = studio.interfaceLanguage
-            bodyField.attributedStringValue = RowStyle.body(row.text, preview: row.preview)
+            highlighted = playing
+            bodyField.attributedStringValue = RowStyle.body(next, active: playing)
         }
-        line = row
+        block = next
         play.isHidden = !hasMedia || busy
         if hasMedia {
             setSymbol(play, active ? "speaker.wave.2.fill" : "play.fill", L("ここから再生"))
@@ -219,7 +252,7 @@ private final class TranscriptCell: NSTableCellView {
         if row.incomplete {
             setSymbol(warning, "exclamationmark.triangle.fill", L("聞き取れなかった可能性のある区間を確認"))
         }
-        let ids = row.identities
+        let ids = next.continuation ? [] : row.identities
         while names.count < ids.count {
             let b = NSButton(title: "", target: self, action: #selector(rename(_:)))
             b.isBordered = false
@@ -310,9 +343,15 @@ private final class TranscriptCell: NSTableCellView {
 
     @objc private func toggleTime() { if line?.wallTime != nil { host?.studio?.absolute.toggle() } }
     @objc private func playHere() { if let line { host?.studio?.play(line) } }
-    @objc private func loopHere() { if let line { host?.studio?.play(line, repeating: true) } }
-    @objc private func copyLine() { if let line { host?.studio?.copy(line.text) } }
-    @objc private func editLine() { if let line { host?.edit?(line) } }
+    @objc private func loopHere() {
+        if let block { host?.studio?.play(block.first, repeating: true, through: block.lines.map(\.end).max()) }
+    }
+    @objc private func copyLine() {
+        guard let block else { return }
+        let text = block.lines.filter { !$0.preview }.map(\.text).reduce("", Transcript.join)
+        if !text.isEmpty { host?.studio?.copy(text) }
+    }
+    @objc private func editLine() { if let block { host?.edit?(block) } }
     @objc private func inspect() {
         guard let line, let studio = host?.studio else { return }
         studio.inspecting = studio.reviews.first { $0.id == line.id }
@@ -340,7 +379,7 @@ private final class TranscriptCell: NSTableCellView {
 
 private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
     weak var studio: Studio?
-    var edit: ((Line) -> Void)?
+    var edit: ((TranscriptBlock) -> Void)?
     var active = Set<UUID>()
     var media = Set<UUID>()
     private let scroll = NSScrollView()
@@ -348,9 +387,9 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
     private let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("text"))
     private let jump = NSButton()
     private let measure = RowStyle.field()
-    private var rows = [Line]()
+    private var transcript = TranscriptLayout()
+    private var rows: [TranscriptBlock] { transcript.blocks }
     private var heights = [UUID: CGFloat]()
-    private var positions = [UUID: Int]()
     private var revision = -1
     private var busy = false
     private var absolute = false
@@ -468,8 +507,8 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
         guard rows.indices.contains(row) else { return 65 }
         let line = rows[row]
         if let cached = heights[line.id] { return cached }
-        let w = RowStyle.textWidth(column.width, play: media.contains(line.session))
-        measure.attributedStringValue = RowStyle.body(line.text, preview: line.preview)
+        let w = RowStyle.textWidth(column.width, play: media.contains(line.first.session))
+        measure.attributedStringValue = RowStyle.body(line)
         let size = measure.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: w, height: 1_000_000))
         let h = 44 + ceil(max(19, size?.height ?? 19))
         heights[line.id] = h
@@ -487,7 +526,7 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
         let range = table.rows(in: table.visibleRect)
         guard range.location != NSNotFound else { return }
         for i in range.location..<NSMaxRange(range) where rows.indices.contains(i) {
-            guard i >= first || ids.contains(rows[i].id) else { continue }
+            guard i >= first || rows[i].lines.contains(where: { ids.contains($0.id) }) else { continue }
             (table.view(atColumn: 0, row: i, makeIfNecessary: false) as? TranscriptCell)?.configure(rows[i], in: self)
         }
     }
@@ -503,15 +542,15 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
     }
 
     private func restore(_ previous: (UUID, CGFloat)?) {
-        guard let previous, let index = positions[previous.0] else { return }
+        guard let previous, let index = transcript.positions[previous.0] else { return }
         move(to: table.rect(ofRow: index).minY + previous.1)
     }
 
-    func update(_ studio: Studio, cursor: PlaybackCursor, edit: @escaping (Line) -> Void) {
+    func update(_ studio: Studio, cursor: PlaybackCursor, edit: @escaping (TranscriptBlock) -> Void) {
         self.studio = studio
         self.edit = edit
         let nextActive = Set(cursor.active.map(\.id))
-        let dataChanged = revision != studio.changes.revision || rows.count != studio.lines.count
+        let dataChanged = revision != studio.changes.revision || transcript.count != studio.lines.count
         let flagsChanged = absolute != studio.absolute || busy != studio.busy
         let seek = cursor.jump != lastJump
         let cueChanged = focus != cursor.focus
@@ -540,29 +579,16 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
         lastJump = cursor.jump
         if dataChanged || media != oldMedia {
             let delta = studio.changes.since(revision)
-            let first = media == oldMedia ? min(delta.first, rows.count, studio.lines.count) : 0
+            let oldCount = rows.count
+            let first = media == oldMedia && delta.first == Int.max ? oldCount :
+                transcript.update(studio.lines, from: media == oldMedia ? delta.first : 0)
             refreshFrom = min(refreshFrom, delta.labels ? 0 : first)
             revision = studio.changes.revision
-            let oldCount = rows.count
-            for i in first..<oldCount where i >= studio.lines.count || rows[i].id != studio.lines[i].id {
-                positions.removeValue(forKey: rows[i].id)
-                heights.removeValue(forKey: rows[i].id)
+            let changed = IndexSet(integersIn: first..<rows.count)
+            for i in changed { heights[rows[i].id] = nil }
+            if heights.count > rows.count + 32 {
+                heights = heights.filter { transcript.positions[$0.key] != nil }
             }
-            var changed = IndexSet()
-            for i in first..<studio.lines.count {
-                let row = studio.lines[i]
-                let moved = i >= oldCount || row.id != rows[i].id
-                if moved || row.text != rows[i].text || row.preview != rows[i].preview ||
-                    media.contains(row.session) != oldMedia.contains(row.session) {
-                    heights[row.id] = nil
-                    changed.insert(i)
-                }
-            }
-            // Keep independent storage. Sharing the array with Studio forces
-            // a full copy on its next draft mutation.
-            rows.replaceSubrange(first..., with: studio.lines[first...])
-            for i in changed { positions[rows[i].id] = i }
-            if heights.count > rows.count + 32 { heights = heights.filter { positions[$0.key] != nil } }
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0
                 if oldCount == 0 { table.reloadData() }
@@ -581,7 +607,7 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
     }
 
     private var targetRect: NSRect? {
-        guard let focus, let index = positions[focus] else { return nil }
+        guard let focus, let index = transcript.positions[focus] else { return nil }
         return table.rect(ofRow: index)
     }
     private var distance: CGFloat { max(0, table.frame.height - scroll.contentView.bounds.maxY) }

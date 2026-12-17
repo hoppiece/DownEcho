@@ -103,9 +103,9 @@ final class Studio: ObservableObject {
         }
     }
 
-    func play(_ line: Line, repeating: Bool = false) {
+    func play(_ line: Line, repeating: Bool = false, through end: Double? = nil) {
         guard !busy, let clip = clips.first(where: { $0.id == line.session }) else { return }
-        replay.from(line, in: clip, repeating: repeating)
+        replay.from(line, in: clip, repeating: repeating, through: end)
     }
     private(set) var book = SpeakerBook()
     let statistics = SessionStatistics()
@@ -764,15 +764,25 @@ final class Studio: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: item)
     }
 
-    func replace(_ row: Line, with text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !busy, let index = lines.firstIndex(where: { $0.id == row.id }), !trimmed.isEmpty else { return }
-        lines[index].text = trimmed
-        lines[index].incomplete = false
-        lines[index].reference = nil
-        reviews.removeAll { $0.id == row.id }
+    // Edit the original subtitle cues in place, including their individual
+    // timing and review IDs. A display paragraph never becomes a saved cue.
+    func replace(_ drafts: [Line]) {
+        guard !busy, let first = drafts.first,
+              let start = lines.firstIndex(where: { $0.id == first.id }),
+              start + drafts.count <= lines.count else { return }
+        let texts = drafts.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard !texts.contains(""), drafts.indices.allSatisfy({ lines[start + $0].id == drafts[$0].id }) else { return }
+        for i in drafts.indices {
+            let index = start + i
+            if drafts[i].text != lines[index].text { lines[index].text = texts[i] }
+            if lines[index].incomplete {
+                lines[index].incomplete = false
+                lines[index].reference = nil
+                reviews.removeAll { $0.id == drafts[i].id }
+            }
+        }
         indexLines()
-        unsavedSessions.insert(row.session)
+        unsavedSessions.insert(first.session)
     }
 
     func rename(_ id: SpeakerID, to text: String) {

@@ -61,6 +61,7 @@ struct Tests {
 
     static func run() throws {
         if CommandLine.arguments.contains("--unit") { try checkLocalization() }
+        try checkTranscriptLayout()
         let pause = Segmenter.Endpoint.pauseFrames
         try require(pause(.mic, false, 75, 10) == 19 && pause(.system, false, 75, 10) == 24 &&
                     pause(.file, true, 140, 16) == 38 && pause(.file, true, 140, 15) == 24 &&
