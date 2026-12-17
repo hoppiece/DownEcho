@@ -94,11 +94,17 @@ private struct TranscriptTable: NSViewRepresentable {
 }
 
 private enum RowStyle {
-    static let colors: [NSColor] = [0.615, 0.46, 0.053, 0.92, 0.756, 0.315, 0.535, 0.108].map { hue in
+    // Alternate warm and cool hues in order of first appearance.
+    static let colors: [NSColor] = [
+        (0x145BBE, 0x80B7FF), (0xAC4500, 0xFFAC68),
+        (0x00704D, 0x5BD9A5), (0x8B339F, 0xE39AFF),
+        (0xB11A47, 0xFF889F), (0x006878, 0x50DBF1),
+        (0x765800, 0xE8CA50), (0x5340AC, 0xB3AEFF)
+    ].map { light, dark in
         NSColor(name: nil) { appearance in
-            let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            return NSColor(hue: hue, saturation: dark ? 0.40 : 0.74,
-                           brightness: dark ? 1 : 0.50, alpha: 1)
+            let rgb = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
         }
     }
     static let font = NSFont.systemFont(ofSize: 15)

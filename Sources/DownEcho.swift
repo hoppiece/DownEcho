@@ -62,10 +62,22 @@ private struct PerformanceView: View {
                                                         rate.audio / (rate.duration + rate.draftDuration)))
                     }
                     LabeledContent("文字数", value: String(format: "%.0f 文字/秒", rate.charactersPerSecond))
-                    Text("直近5区間まで。音声の待ち時間を除く").font(.caption).foregroundStyle(.secondary)
                 }
             }.monospacedDigit().frame(width: 244).padding(16)
         }
+    }
+}
+
+private struct RecordingLight: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulse = false
+
+    var body: some View {
+        Circle().fill(.red).frame(width: 8, height: 8)
+            .opacity(pulse && !reduceMotion ? 0.3 : 1)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.75).repeatForever(), value: pulse)
+            .onAppear { pulse = true }
+            .accessibilityLabel("録音中")
     }
 }
 
@@ -79,7 +91,6 @@ private struct RecorderBar: View {
         switch studio.phase {
         case .idle: return studio.keepAudio ? "録音開始" : "開始"
         case .live: return "停止"
-        case .armed: return "キャンセル"
         case .reading: return "中断"
         case .starting: return "準備中"
         case .finishing: return "処理中"
@@ -103,9 +114,7 @@ private struct RecorderBar: View {
             } else if !studio.canToggle {
                 ProgressView().controlSize(.small)
             }
-            if studio.phase == .armed {
-                Text("テスト　残り \(studio.countdown) 秒").monospacedDigit()
-            } else if let notice = studio.notice {
+            if let notice = studio.notice {
                 Text(notice).foregroundStyle(.secondary).lineLimit(1).layoutPriority(1)
             } else if studio.phase == .live || studio.phase == .reading {
                 Text(studio.wantsInsertion ? "音声入力中" : (studio.recording ? "録音中" : studio.phase.title)).foregroundStyle(.secondary)
@@ -116,6 +125,9 @@ private struct RecorderBar: View {
                     .foregroundStyle(.secondary).lineLimit(1)
             }
             PerformanceView(statistics: statistics).font(.callout).foregroundStyle(.secondary).layoutPriority(-1)
+            if studio.recording && studio.phase == .live {
+                RecordingLight()
+            }
             Button { studio.toggle() } label: {
                 if studio.canToggle {
                     Label(action, systemImage: studio.busy ? "stop.fill" : (studio.keepAudio ? "record.circle" : "waveform"))
@@ -152,9 +164,6 @@ private struct EmptyDocument: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("音声と字幕を開く")
                 .help("音声と字幕を開く（⌘O）")
-            } else if studio.phase == .armed {
-                Text(studio.timedTest ? "空の入力欄を選択" : "空の入力欄で ⌘ を2回")
-                    .foregroundStyle(.secondary)
             } else if studio.phase == .live && levels.speaking.isEmpty {
                 Image(systemName: "waveform").font(.title).foregroundStyle(.secondary).accessibilityLabel("発話待ち")
             }
@@ -164,6 +173,8 @@ private struct EmptyDocument: View {
 
 struct MainView: View {
     @ObservedObject var studio: Studio
+    @Environment(\.openWindow) private var openWindow
+    var registerWindow: (@escaping () -> Void) -> Void
     @State private var targeted = false
 
     private var warning: String? {
@@ -230,7 +241,10 @@ struct MainView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
-        .onAppear { studio.launch() }
+        .onAppear {
+            registerWindow { [openWindow] in openWindow(id: "main") }
+            studio.launch()
+        }
         .onDisappear { studio.windowClosed() }
         .alert("新しい文字起こしを始めますか？", isPresented: $studio.showReset) {
             Button("キャンセル", role: .cancel) { }
@@ -241,8 +255,13 @@ struct MainView: View {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     let studio = Studio()
+    lazy var menu = StatusMenu(studio: studio)
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        menu.install()
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         studio.shutdown()
@@ -278,33 +297,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         return .terminateNow
-    }
-}
-
-private struct StatusMenu: View {
-    @ObservedObject var studio: Studio
-    @Environment(\.openWindow) var openWindow
-    var body: some View {
-        Text("\(studio.wantsInsertion ? "マイク入力" : studio.source.title)  ·  \(studio.recording && studio.phase == .live ? "録音中" : studio.phase.title)")
-        Button(studio.busy ? "停止" : "文字起こしを開始") { studio.toggle() }.disabled(!studio.canToggle)
-        Button("DownEcho を表示") { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
-        Button("全文をコピー") { studio.copy() }.disabled(!studio.hasContent)
-        if !studio.recentDictation.isEmpty {
-            Button("直前の音声入力をコピー") { studio.copy(studio.recentDictation) }
-            Button("直前の音声入力を消去") { studio.forgetDictation() }
-        }
-        Divider()
-        Button("DownEcho を終了") { NSApp.terminate(nil) }
-    }
-}
-
-private struct MenuIcon: View {
-    @ObservedObject var studio: Studio
-    var body: some View {
-        if studio.recording && studio.phase == .live { Label("DownEcho 録音中", systemImage: "record.circle.fill") }
-        else if studio.error != nil { Label("DownEcho を確認", systemImage: "exclamationmark.triangle.fill") }
-        else if studio.busy { Label("DownEcho 処理中", systemImage: "record.circle.fill") }
-        else { Label("DownEcho", systemImage: "waveform") }
     }
 }
 
@@ -355,13 +347,14 @@ private struct DocumentCommands: Commands {
 struct DownEcho: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     var body: some Scene {
-        Window("DownEcho", id: "main") { MainView(studio: delegate.studio) }
+        Window("DownEcho", id: "main") {
+            MainView(studio: delegate.studio) { delegate.menu.openMain = $0 }
+        }
             .windowToolbarStyle(.unified).defaultSize(width: 898, height: 580)
             .windowResizability(.contentMinSize)
             .commands {
                 DocumentCommands(studio: delegate.studio)
             }
         Settings { Preferences(studio: delegate.studio) }
-        MenuBarExtra { StatusMenu(studio: delegate.studio) } label: { MenuIcon(studio: delegate.studio) }
     }
 }

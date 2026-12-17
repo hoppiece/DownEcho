@@ -4,11 +4,10 @@ import ApplicationServices
 import UniformTypeIdentifiers
 
 enum Phase {
-    case idle, armed, starting, live, reading, finishing
+    case idle, starting, live, reading, finishing
     var title: String {
         switch self {
         case .idle: return "待機中"
-        case .armed: return "入力テスト"
         case .starting: return "準備中"
         case .live: return "文字起こし中"
         case .reading: return "読み込み中"
@@ -58,7 +57,7 @@ final class Studio: ObservableObject {
     @Published var language = SpeechLanguage(rawValue: UserDefaults.standard.string(forKey: "speechLanguage") ?? "") ?? .auto {
         didSet { UserDefaults.standard.set(language.rawValue, forKey: "speechLanguage") }
     }
-    @Published var clean = UserDefaults.standard.object(forKey: "clean") as? Bool ?? true {
+    @Published var clean = UserDefaults.standard.bool(forKey: "clean") {
         didSet { UserDefaults.standard.set(clean, forKey: "clean") }
     }
     @Published var insertion = Insertion(rawValue: UserDefaults.standard.string(forKey: "doubleCommandMode") ?? "") ?? .live {
@@ -105,8 +104,6 @@ final class Studio: ObservableObject {
     let statistics = SessionStatistics()
     @Published var outputs: [Track] = [.system]
     @Published var applications = [PlaybackApp]()
-    @Published var countdown = 0
-    @Published private(set) var timedTest = false
     var tracks: [Track] { wantsInsertion || source == .mic ? [.mic] : outputs + (source == .meeting ? [.mic] : []) }
     var outputName: String {
         if outputs.isEmpty { return "再生元を選択" }
@@ -191,7 +188,7 @@ final class Studio: ObservableObject {
     private var wasFile = false
 
     var busy: Bool { phase != .idle }
-    var canToggle: Bool { phase == .idle || phase == .armed || phase == .live || phase == .reading }
+    var canToggle: Bool { phase == .idle || phase == .live || phase == .reading }
     var canReset: Bool { !busy && (!lines.isEmpty || statistics.elapsed > 0 || !recentDictation.isEmpty) }
 
     private func indexLines() {
@@ -314,58 +311,12 @@ final class Studio: ObservableObject {
     // sessions must never be stopped by pressing Command in an editor.
     private func doubleCommand() {
         guard insertion != .off else { return }
-        if phase == .armed {
-            timer?.invalidate()
-            timer = nil
-            testPaste()
-        } else if wantsInsertion {
+        if wantsInsertion {
             if phase == .live || phase == .starting { stop() }
         } else if !busy && canStart {
             startDictation()
         } else if busy {
             hud.show("文字起こし中は音声入力できません", temporary: true)
-        }
-    }
-
-    func armTest(timed: Bool) {
-        guard phase == .idle, insertion != .off else { return }
-        refreshAccess()
-        guard commandReady else { enableInsertion(); return }
-        timedTest = timed
-        countdown = timed ? 5 : 30
-        phase = .armed
-        error = nil
-        hud.show(timed ? "空の入力欄を選択　5秒後にテスト文を貼り付け"
-                       : "入力テスト　空欄で ⌘ を2回（30秒以内）")
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            self.countdown -= 1
-            if self.countdown <= 0 {
-                if timed {
-                    self.timer?.invalidate()
-                    self.timer = nil
-                    self.testPaste()
-                } else { self.stop() }
-            } else if timed {
-                self.hud.show("空の入力欄を選択　あと \(self.countdown) 秒")
-            }
-        }
-    }
-
-    private func testPaste() {
-        guard phase == .armed else { return }
-        do {
-            let field = try DictationTarget()
-            phase = .finishing
-            pasteQueue.enqueue(field, "音声入力テスト") { [weak self] issue in
-                guard let self else { return }
-                self.phase = .idle
-                self.error = issue
-                self.hud.show(issue ?? "\(field.name) の入力欄を確認してください", temporary: true)
-            }
-        } catch {
-            failedToStart(error.localizedDescription)
-            hud.show(error.localizedDescription, temporary: true)
         }
     }
 
@@ -641,7 +592,7 @@ final class Studio: ObservableObject {
 
     func windowClosed() {
         replay.pause()
-        if wantsInsertion || phase == .armed { return }
+        if wantsInsertion { return }
         if phase == .starting && !wasFile {
             recording = false
             hud.hide()
@@ -662,13 +613,6 @@ final class Studio: ObservableObject {
             mediaURL = nil
             target = nil
             wantsInsertion = false
-            phase = .idle
-            hud.hide()
-            return
-        }
-        if phase == .armed {
-            timer?.invalidate()
-            timer = nil
             phase = .idle
             hud.hide()
             return

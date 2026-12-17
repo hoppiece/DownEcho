@@ -184,6 +184,7 @@ struct Sidebar: View {
 
 struct Preferences: View {
     @ObservedObject var studio: Studio
+    @State private var models = false
     var body: some View {
         Form {
             Section {
@@ -192,38 +193,92 @@ struct Preferences: View {
                 }.disabled(studio.busy)
                 if studio.insertion != .off {
                     LabeledContent("開始・停止", value: "⌘ を2回")
-                    if studio.phase == .armed {
-                        LabeledContent("入力テスト（残り \(studio.countdown) 秒）") {
-                            Button("キャンセル") { studio.stop() }
-                        }
-                    } else if studio.commandReady {
-                        LabeledContent("動作確認") {
-                            Menu("テスト…") {
-                                Button("空欄で ⌘ を2回（30秒以内）") { studio.armTest(timed: false) }
-                                Button("5秒後に貼り付け") { studio.armTest(timed: true) }
-                            }.fixedSize().disabled(studio.busy)
-                        }
-                    } else if !studio.access {
+                    if !studio.access {
                         Button("アクセシビリティを許可…") { studio.enableInsertion() }
-                    } else {
+                    } else if !studio.commandReady {
                         Button("ショートカットを再登録") { studio.refreshAccess() }
                     }
                 }
-            } header: { Text("音声入力") } footer: {
-                if studio.insertion != .off && studio.commandReady {
-                    Text("録音せず、選んだ欄に「音声入力テスト」を貼り付けます。")
-                }
-            }
+            } header: { Text("音声入力") }
             Section("文字起こし") {
                 Toggle("言いよどみを減らす", isOn: $studio.clean).disabled(studio.busy)
                 LabeledContent("開始・停止", value: studio.shortcutReady ? "⌃⌥スペース" : "ショートカットを使用できません")
             }
-            Section("このMacで処理") {
-                LabeledContent("音声認識", value: "Cohere Transcribe 2（2B）")
-                LabeledContent("話者分離", value: "Nemotron 3 Diarization")
-                LabeledContent("実行環境", value: studio.backend.isEmpty ? "読み込み中" : studio.backend)
+            Section {
+                Button("モデルとライセンス…") { models = true }
             }
         }
-        .formStyle(.grouped).frame(width: 440, height: 525)
+        .formStyle(.grouped).frame(width: 460, height: 386)
+        .sheet(isPresented: $models) { ModelDetails(studio: studio) }
+    }
+}
+
+private struct ModelDetails: View {
+    @ObservedObject var studio: Studio
+    @Environment(\.dismiss) private var dismiss
+    @State private var document: String?
+    @State private var content = ""
+
+    private func license(_ title: String, _ file: String) -> some View {
+        Button(title) {
+            guard let root = Bundle.main.resourceURL else { return }
+            content = (try? String(contentsOf: root.appendingPathComponent(file), encoding: .utf8))
+                ?? "ライセンスを読み込めません。"
+            document = title
+        }.buttonStyle(.link)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let document {
+                Button("戻る", systemImage: "chevron.left") { self.document = nil }
+                    .buttonStyle(.link)
+                Text(document).font(.headline)
+                ScrollView {
+                    Text(verbatim: content).font(.callout).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.id(document)
+            } else {
+                Text("モデルとライセンス").font(.headline)
+                Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 14) {
+                    GridRow {
+                        Text("音声認識")
+                        Text("Cohere Transcribe 2 (2B)")
+                        license("Apache 2.0", "Licenses/LICENSE-Apache-2.txt")
+                    }
+                    GridRow {
+                        Text("発話検出")
+                        Text("Silero VAD 6.2")
+                        license("MIT", "Licenses/LICENSE-silero.txt")
+                    }
+                    GridRow {
+                        Text("話者分離")
+                        Text("Nemotron 3 Diarization")
+                        license("OpenMDW 1.1", "Licenses/LICENSE-nemotron.txt")
+                    }
+                    GridRow {
+                        Text("実行環境")
+                        Text(studio.backend.isEmpty ? "読み込み中" : studio.backend)
+                    }
+                }
+                Divider()
+                HStack(spacing: 16) {
+                    license("DownEcho", "LICENSE")
+                    license("transcribe.cpp", "Licenses/LICENSE-transcribe.txt")
+                    license("ggml", "Licenses/LICENSE-ggml.txt")
+                    license("モデルの出典", "Licenses/Models.txt")
+                }
+                HStack(spacing: 16) {
+                    license("DownEcho NOTICE", "NOTICE")
+                    license("Silero NOTICE", "Licenses/NOTICE-silero.txt")
+                    license("Nemotron NOTICE", "Licenses/NOTICE-nemotron.txt")
+                }.font(.callout)
+            }
+            Spacer(minLength: 0)
+            HStack {
+                Spacer()
+                Button("完了") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }.padding(22).frame(width: 530, height: document == nil ? 330 : 490)
     }
 }
