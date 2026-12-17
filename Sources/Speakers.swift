@@ -83,6 +83,7 @@ struct Turn: Equatable {
 
 // The shared weights and all their sessions live on the serial inference queue.
 final class Nemotron {
+    private static let lookahead = [Float](repeating: 0, count: 19_200)
     private var model: OpaquePointer?
     private var streams: [Track: OpaquePointer] = [:]
     private var positions: [Track: Int64] = [:]
@@ -158,7 +159,7 @@ final class Nemotron {
             prefixes[track] = prefix
         } else {
             // Supply the lookahead once, even if playback has already stopped.
-            let pad = [Float](repeating: 0, count: 19_200)
+            let pad = Self.lookahead
             try check(pad.withUnsafeBufferPointer {
                 transcribe_diarize_stream_feed(session, $0.baseAddress, Int32($0.count))
             }, "話者分離に失敗しました")

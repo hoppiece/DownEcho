@@ -1,4 +1,31 @@
 import AVFoundation
+import Darwin
+
+enum PrivateOutput {
+    // Create with owner-only access from the first byte. Keep an existing
+    // export intact until the new file is complete on the same volume.
+    static func create(_ url: URL) throws -> FileHandle {
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
+    static func save(_ text: String, to url: URL) throws {
+        let tmp = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).tmp")
+        let handle = try create(tmp)
+        do {
+            try handle.write(contentsOf: Data(text.utf8))
+            try handle.close()
+            guard Darwin.rename(tmp.path, url.path) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        } catch {
+            try? handle.close()
+            try? FileManager.default.removeItem(at: tmp)
+            throw error
+        }
+    }
+}
 
 // Work on the serialized signal queue, never inside Core Audio callbacks.
 // Keep only the last two seconds in memory to align interleaved device
@@ -29,9 +56,10 @@ final class Recording {
             AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false
         ]
         // Reserve a fresh name. Never replace an existing recording.
-        try Data().write(to: url, options: .withoutOverwriting)
+        try PrivateOutput.create(url).close()
         do {
             let output = try AVAudioFile(forWriting: url, settings: settings)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             guard let pcm = AVAudioPCMBuffer(pcmFormat: output.processingFormat, frameCapacity: UInt32(Self.block))
             else { throw Problem("録音用のメモリが不足しています。") }
             buffer = pcm
@@ -48,6 +76,12 @@ final class Recording {
             file.close()
             if written == 0 { try? FileManager.default.removeItem(at: url) }
         }
+    }
+
+    func failure(_ error: Error) -> String {
+        let message = "録音を停止しました。\(error.localizedDescription)"
+        guard written > 0 else { return message }
+        return message + "\n途中までの録音が残っています。\n" + url.path
     }
 
     func append(_ samples: [Float], at seconds: Double) throws {

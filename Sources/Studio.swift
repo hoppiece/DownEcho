@@ -30,6 +30,21 @@ final class InputLevels: ObservableObject {
     }
 }
 
+// Only the transport subscribes to clocks and statistics.
+final class SessionStatistics: ObservableObject {
+    @Published var elapsed = 0.0
+    @Published var progress = 0.0
+    @Published var speed = Performance()
+    @Published private(set) var memory = Performance.memory()
+
+    func sampleMemory() {
+        guard let value = Performance.memory() else { return }
+        if let prior = memory, prior.footprint >> 20 == value.footprint >> 20,
+           prior.resident >> 20 == value.resident >> 20 { return }
+        memory = value
+    }
+}
+
 final class Studio: ObservableObject {
     @Published var source: Source = .mic
     @Published var microphone = UserDefaults.standard.string(forKey: "microphoneUID") ?? "" {
@@ -70,7 +85,7 @@ final class Studio: ObservableObject {
         let panel = NSOpenPanel()
         panel.title = "録音の保存先"
         panel.prompt = "選択"
-        panel.message = "停止するたびに新しい WAV ファイルを保存します。"
+        panel.message = "録音を開始すると、新しい WAV ファイルに書き込みます。"
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
@@ -87,8 +102,7 @@ final class Studio: ObservableObject {
         replay.from(line, in: clip, repeating: repeating)
     }
     private(set) var book = SpeakerBook()
-    @Published private(set) var speed = Performance()
-    @Published private(set) var memory = Performance.memory()
+    let statistics = SessionStatistics()
     @Published var outputs: [Track] = [.system]
     @Published var applications = [PlaybackApp]()
     @Published var countdown = 0
@@ -99,26 +113,47 @@ final class Studio: ObservableObject {
         if outputs == [.system] { return "すべてのアプリ" }
         return outputs.map(\.rawValue).joined(separator: "、")
     }
+    private var discovery: UUID?
     func refreshApps() {
-        do { applications = try PlaybackApp.discover() }
-        catch { self.error = "再生元を取得できません。\(error.localizedDescription)" }
+        let ticket = UUID()
+        discovery = ticket
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try PlaybackApp.discover() }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.discovery == ticket, !self.busy else { return }
+                switch result {
+                case let .success(apps): self.applications = apps
+                case let .failure(error): self.error = "再生元を取得できません。\(error.localizedDescription)"
+                }
+            }
+        }
     }
-    @Published private(set) var phase = Phase.idle
-    private(set) var lines = [Line]()  // published via revision after each batch
-    private(set) var sourceMarkers = Set<UUID>()
-    private(set) var characterCount = 0
-    private(set) var hasContent = false
-    @Published private(set) var elapsed: Double = 0
-    @Published private(set) var progress: Double = 0
+    var whenIdle: (() -> Void)?
+    @Published private(set) var phase = Phase.idle {
+        didSet {
+            if phase == .idle, let action = whenIdle {
+                whenIdle = nil
+                DispatchQueue.main.async { action() }
+            }
+        }
+    }
+    private(set) var lines = [Line]()  // published via changes after each batch
+    private var index = TranscriptIndex()
+    var sourceMarkers: Set<UUID> { index.markers }
+    var characterCount: Int { index.characters }
+    var hasContent: Bool { characterCount > 0 }
     let levels = InputLevels()
     @Published private(set) var backend = ""
     @Published private(set) var shortcutReady = false
     @Published var notice: String?
     @Published var error: String?
-    @Published var unsaved = false
+    @Published private var unsavedSessions = Set<UUID>()
+    var unsaved: Bool { !unsavedSessions.isEmpty }
+    // Re-evaluated only on structural changes, not on every menu redraw.
+    private(set) var singleClip = false
     @Published var showReset = false
     @Published var noSystemSignal = false
-    @Published var revision = 0
+    @Published private(set) var changes = TranscriptChanges()
     private let directory = Bundle.main.resourceURL!.appendingPathComponent("Models")
     private let inputs = Inputs()
     private let loader = DispatchQueue(label: "local.downecho.load", qos: .userInitiated)
@@ -134,9 +169,12 @@ final class Studio: ObservableObject {
     private var startedAt = Date()
     private let command = CommandMonitor()
     private var statsTimer: Timer?
-    private var lastInput = ""
+    private var dictation = DictationBuffer()
+    @Published private(set) var recentDictation = ""
+    func forgetDictation() { recentDictation = "" }
     private let hud = DictationHUD()
     private let pasteQueue = PasteQueue()
+    private var workspaceObservers = [NSObjectProtocol]()
     private var pendingPastes = 0
     private var processed = false
     private var insertionFailed = false
@@ -154,21 +192,12 @@ final class Studio: ObservableObject {
 
     var busy: Bool { phase != .idle }
     var canToggle: Bool { phase == .idle || phase == .armed || phase == .live || phase == .reading }
-    var canReset: Bool { !busy && (!lines.isEmpty || elapsed > 0) }
+    var canReset: Bool { !busy && (!lines.isEmpty || statistics.elapsed > 0 || !recentDictation.isEmpty) }
 
-    // Recompute source changes on text events, never on every meter tick.
     private func indexLines() {
-        var last: Track?
-        var run: UUID?
-        sourceMarkers.removeAll(keepingCapacity: true)
-        characterCount = 0
-        for row in lines {
-            if row.track != last || row.session != run { sourceMarkers.insert(row.id) }
-            if !row.preview { characterCount += row.text.count }
-            last = row.track
-            run = row.session
-        }
-        hasContent = characterCount > 0
+        index.rebuild(lines)
+        singleClip = clips.count == 1 && lines.allSatisfy { $0.session == clips.first?.id }
+        changes.record(from: 0)
     }
 
     func launch() {
@@ -176,13 +205,32 @@ final class Studio: ObservableObject {
         replay.issue = { [weak self] in self?.error = $0 }
         refreshMicrophones()
         deviceMonitor = MicrophoneMonitor { [weak self] in self?.refreshMicrophones() }
-        let key = Shortcut { [weak self] in self?.toggle() }
+        let key = Shortcut { [weak self] in
+            guard let self, self.phase == .idle || self.phase == .live else { return }
+            self.toggle()
+        }
         shortcutReady = key.register()
         shortcut = key
+        let center = NSWorkspace.shared.notificationCenter
+        workspaceObservers = [NSWorkspace.didActivateApplicationNotification,
+                              NSWorkspace.sessionDidResignActiveNotification,
+                              NSWorkspace.willSleepNotification,
+                              NSWorkspace.screensDidSleepNotification].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                guard let self, self.wantsInsertion, let target = self.target else { return }
+                if name == NSWorkspace.didActivateApplicationNotification {
+                    let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                    if app?.processIdentifier == target.pid { return }
+                }
+                self.interruptDictation()
+            }
+        }
         refreshAccess()
         statsTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             guard let self else { return }
-            self.memory = Performance.memory()
+            if self.busy || NSApp.windows.contains(where: { $0.canBecomeMain && $0.isVisible && !$0.isMiniaturized }) {
+                self.statistics.sampleMemory()
+            }
             if self.access != AXIsProcessTrusted() { self.refreshAccess() }
         }
         warmUp()
@@ -218,6 +266,11 @@ final class Studio: ObservableObject {
     // Called only after the quit and save prompts have accepted termination.
     func shutdown() {
         marker = UUID()
+        for observer in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        workspaceObservers.removeAll()
+        pasteQueue.shutdown()
+        dictation = DictationBuffer()
+        forgetDictation()
         statsTimer?.invalidate()
         timer?.invalidate()
         command.cancel()
@@ -253,7 +306,7 @@ final class Studio: ObservableObject {
         } else {
             command.cancel()
             commandReady = false
-            if wantsInsertion && (phase == .live || phase == .starting) { stop() }
+            if wantsInsertion { interruptDictation() }
         }
     }
 
@@ -329,12 +382,27 @@ final class Studio: ObservableObject {
         }
     }
 
+    // Invalidate the destination before stopping. Last words may still be
+    // arriving from the inference queue, even after a deliberate stop.
+    private func interruptDictation() {
+        guard wantsInsertion, !insertionFailed else { return }
+        insertionFailed = true
+        pasteQueue.cancel()
+        pendingPastes = 0
+        target = nil
+        error = "入力先を確認できないため音声入力を停止しました。"
+        hud.hide()
+        if processed { finish() }
+        else if phase == .starting {
+            stop()
+            if let error { hud.show(error, temporary: true) }
+        } else if phase == .live { stop() }
+    }
+
     private func deliver(_ text: String) {
         guard !text.isEmpty, let target, !insertionFailed else { return }
-        let payload = String(Transcript.join(lastInput, text).dropFirst(lastInput.count))
-        lastInput = text
         pendingPastes += 1
-        pasteQueue.enqueue(target, payload) { [weak self] issue in
+        pasteQueue.enqueue(target, text) { [weak self] issue in
             guard let self else { return }
             if let issue {
                 self.pendingPastes = 0
@@ -401,34 +469,46 @@ final class Studio: ObservableObject {
     }
 
     private func restore(audio: URL, srt: URL) -> Bool {
-        do {
-            let file = try AVAudioFile(forReading: audio)
-            let duration = Double(file.length) / file.processingFormat.sampleRate
-            let origin = max(elapsed, lines.last?.end ?? 0)
-            let session = UUID()
-            let subtitles = try Subtitles.read(srt, duration: duration, session: session, origin: origin)
-            let clip = MediaClip(id: session, url: audio, origin: origin, rows: subtitles.rows)
-            // All validation precedes any document mutation. Keep earlier
-            // unsaved work and append this media with its own relative cues.
-            error = nil
-            replay.select(clip)
-            if replay.duration <= 0 { return false }
-            var labels = book
-            for row in subtitles.rows { labels.register(row) }
-            for (id, name) in subtitles.names { labels.rename(id, to: name) }
-            book = labels
-            clips.append(clip)
-            lines.append(contentsOf: subtitles.rows)
-            elapsed = origin + duration
-            speed = Performance()
-            indexLines()
-            revision += 1
-            flash("字幕を読み込みました")
-            return true
-        } catch {
-            self.error = "字幕を開けません。\(error.localizedDescription)"
-            return false
+        replay.pause()
+        phase = .starting
+        wasFile = true
+        let session = UUID()
+        marker = session
+        let origin = max(statistics.elapsed, lines.last?.end ?? 0)
+        let originalBook = book
+        loader.async { [weak self] in
+            do {
+                let file = try AVAudioFile(forReading: audio)
+                let duration = Double(file.length) / file.processingFormat.sampleRate
+                let subtitles = try Subtitles.read(srt, duration: duration, session: session, origin: origin)
+                let clip = MediaClip(id: session, url: audio, origin: origin, rows: subtitles.rows)
+                var labels = originalBook
+                for row in subtitles.rows { labels.register(row) }
+                for (id, name) in subtitles.names { labels.rename(id, to: name) }
+                let updatedBook = labels
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.marker == session else { return }
+                    self.phase = .idle
+                    self.error = nil
+                    guard self.replay.select(clip) else { return }
+                    self.book = updatedBook
+                    self.clips.append(clip)
+                    self.lines.append(contentsOf: subtitles.rows)
+                    self.statistics.elapsed = origin + duration
+                    self.statistics.speed = Performance()
+                    self.indexLines()
+                    self.flash("字幕を読み込みました")
+                }
+            } catch {
+                let message = error.localizedDescription
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.marker == session else { return }
+                    self.phase = .idle
+                    self.error = "字幕を開けません。\(message)"
+                }
+            }
         }
+        return true
     }
 
     private func begin(file: URL?) {
@@ -445,12 +525,12 @@ final class Studio: ObservableObject {
         processed = false
         insertionFailed = false
         diagnostic = nil
-        progress = 0
-        lastInput = ""
-        speed = Performance()
+        statistics.progress = 0
+        dictation = DictationBuffer()
+        statistics.speed = Performance()
         wasFile = file != nil
         firstNew = lines.count
-        offset = max(elapsed, lines.map(\.end).max() ?? 0)
+        offset = max(statistics.elapsed, lines.map(\.end).max() ?? 0)
         marker = UUID()
         let ticket = marker
         if file == nil && tracks.contains(.mic) {
@@ -528,6 +608,7 @@ final class Studio: ObservableObject {
                 }, interrupted: { [weak self] in
                     guard let self, self.phase == .live else { return }
                     self.error = "入力デバイスが変更されたため停止しました。もう一度開始してください。"
+                    self.hud.show("入力デバイスの変更で文字起こしを停止しました", temporary: true)
                     self.stop()
                 })
             } catch {
@@ -544,11 +625,16 @@ final class Studio: ObservableObject {
     }
 
     private func tick() {
+        if let target, wantsInsertion, !requestedStop,
+           NSWorkspace.shared.frontmostApplication?.processIdentifier != target.pid {
+            interruptDictation()
+            return
+        }
         let now = ProcessInfo.processInfo.systemUptime
         pipeline?.checkForPause(at: now)
         let duration = now - began
         let seconds = offset + duration
-        if Int(seconds) != Int(elapsed) || requestedStop { elapsed = seconds }
+        if !wantsInsertion && (Int(seconds) != Int(statistics.elapsed) || requestedStop) { statistics.elapsed = seconds }
         let missing = duration > 9 && !receivedSignal && tracks.contains(where: \.isPlayback)
         if noSystemSignal != missing { noSystemSignal = missing }
     }
@@ -564,15 +650,16 @@ final class Studio: ObservableObject {
             wantsInsertion = false
             phase = .idle
         } else if phase == .live {
-            wantsInsertion = false
-            hud.hide()
+            hud.show(recording ? "ウインドウを閉じたため録音を停止しました" : "文字起こしを停止しました", temporary: true)
             stop()
         }
     }
 
     func stop() {
-        if phase == .starting && wantsInsertion {
+        if phase == .starting {
             marker = UUID()
+            recording = false
+            mediaURL = nil
             target = nil
             wantsInsertion = false
             phase = .idle
@@ -609,9 +696,17 @@ final class Studio: ObservableObject {
                 if noSystemSignal { noSystemSignal = false }
             }
         case let .performance(sample):
-            speed.add(sample)
-            memory = Performance.memory()
+            statistics.speed.add(sample)
+            statistics.sampleMemory()
         case let .lines(rows):
+            if wantsInsertion {
+                let payload = dictation.append(rows)
+                if insertion == .live { deliver(payload) }
+                if rows.first?.preview == true, let target, !insertionFailed, phase == .live {
+                    hud.listening(in: target.name, preview: String(rows.map(\.text).joined().suffix(22)))
+                }
+                return
+            }
             let update = rows.map { row in
                 Line(id: row.id, track: row.track, start: row.start + offset, end: row.end + offset,
                      text: row.text, preview: row.preview, speakers: row.speakers,
@@ -619,29 +714,28 @@ final class Studio: ObservableObject {
                      reference: row.reference)
             }
             let resolved = draftRows.replace(update, in: &lines)
+            if singleClip && !resolved.isEmpty { singleClip = false }
             for line in resolved {
                 book.register(line)
-                if !line.preview && !line.text.isEmpty {
-                    if !unsaved { unsaved = true }
-                    if wantsInsertion && insertion == .live { deliver(line.text) }
+                if !line.preview && !line.text.isEmpty && !unsavedSessions.contains(marker) {
+                    unsavedSessions.insert(marker)
                 }
             }
-            if resolved.first?.preview == true, let target, wantsInsertion, phase == .live {
-                hud.listening(in: target.name, preview: String(resolved.map(\.text).joined().suffix(22)))
-            }
-            indexLines()
-            revision += 1
+            index.update(lines, batch: resolved, change: draftRows)
+            changes.record(from: draftRows.changedFrom)
         case let .progress(fraction, seconds):
-            progress = fraction
-            elapsed = offset + seconds
+            statistics.progress = fraction
+            statistics.elapsed = offset + seconds
         case let .failure(message):
             error = message
+            if phase == .live && !wantsInsertion { hud.show("文字起こしを停止しました", temporary: true) }
             stop()
         case let .recorded(url):
             mediaURL = url
         case let .recordingIssue(message):
             recording = false
             error = message
+            hud.show("録音を保存できません。DownEcho を確認してください", temporary: true)
         case let .incomplete(track, position):
             let time = Transcript.clock(offset + position)
             let message = "\(track.rawValue) \(time) の一部を認識できませんでした。"
@@ -649,9 +743,10 @@ final class Studio: ObservableObject {
             flash(message)
         case let .warning(message):
             diagnostic = message
+            if !wantsInsertion && error == nil { error = message }
         case .done:
-            if wantsInsertion && insertion == .stop && error == nil {
-                deliver(lines.dropFirst(firstNew).filter { !$0.preview }.map(\.text).reduce("", Transcript.join))
+            if wantsInsertion && !insertionFailed && insertion == .stop && error == nil {
+                deliver(dictation.text)
             }
             processed = true
             if pendingPastes == 0 { finish() }
@@ -663,32 +758,36 @@ final class Studio: ObservableObject {
         activity = nil
         pipeline = nil
         draftRows = DraftRows()
-        lines.removeAll { $0.preview }
-        revision += 1
-        indexLines()
-        if let url = mediaURL, !wasFile || (progress > 0 && !requestedStop) {
+        if !wantsInsertion { lines.removeAll { $0.preview } }
+        if let url = mediaURL, !wasFile || (statistics.progress > 0 && !requestedStop) {
             let clip = MediaClip(id: marker, url: url, origin: offset, rows: lines)
             clips.append(clip)
             replay.select(clip)
-            if recording { elapsed = max(elapsed, offset + replay.duration) }
+            if recording { statistics.elapsed = max(statistics.elapsed, offset + replay.duration) }
         }
+        if !wantsInsertion { indexLines() }
         recording = false
         mediaURL = nil
-        let latest = lines.dropFirst(firstNew).map(\.text).joined()
+        let hasNewText = wantsInsertion ? !dictation.text.isEmpty : lines.dropFirst(firstNew).contains { !$0.text.isEmpty }
         if error == nil { error = diagnostic }
         if error == nil {
             if wasFile && requestedStop { flash("読み込みを中断") }
-            else if latest.isEmpty {
+            else if !hasNewText {
                 if noSystemSignal { error = "Mac の音声を検出できません。再生状態とシステムオーディオ録音の許可を確認してください。" }
                 else { flash("発話なし") }
             }
         }
         if wantsInsertion {
-            if let error { hud.show(error, temporary: true) }
-            else if latest.isEmpty { hud.show("発話なし", temporary: true) }
+            if hasNewText { recentDictation = dictation.text }
+            if let error {
+                let recovery = hasNewText ? "\nメニューから「直前の音声入力をコピー」を選べます。" : ""
+                hud.show(error + recovery, temporary: true)
+            }
+            else if !hasNewText { hud.show("発話なし", temporary: true) }
             else { hud.hide() }
         }
         target = nil
+        dictation = DictationBuffer()
         wantsInsertion = false
         noSystemSignal = false
         phase = .idle
@@ -709,15 +808,14 @@ final class Studio: ObservableObject {
         lines[index].incomplete = false
         lines[index].reference = nil
         indexLines()
-        revision += 1
-        unsaved = true
+        unsavedSessions.insert(row.session)
     }
 
     func rename(_ id: SpeakerID, to text: String) {
         guard book.name(id) != text else { return }
         book.rename(id, to: text)
-        revision += 1
-        unsaved = true
+        changes.record(from: nil)
+        unsavedSessions.insert(id.session)
     }
 
     func copy(_ text: String? = nil) {
@@ -728,12 +826,14 @@ final class Studio: ObservableObject {
         flash("コピーしました")
     }
 
+    func saveDocument() { save(subtitle: singleClip, clip: singleClip ? clips.first : nil) }
+
     func save(subtitle: Bool = false, clip: MediaClip? = nil) {
         let panel = NSSavePanel()
         let suffix = subtitle ? "srt" : "txt"
         if let type = UTType(filenameExtension: suffix) { panel.allowedContentTypes = [type] }
         panel.isExtensionHidden = false
-        let only = clips.count == 1 && lines.allSatisfy { $0.session == clips.first?.id }
+        let only = singleClip
         let paired = clip ?? (subtitle && only ? clips.first : nil)
         if let paired { panel.directoryURL = paired.url.deletingLastPathComponent() }
         panel.nameFieldStringValue = paired?.url.deletingPathExtension().lastPathComponent ?? "DownEcho-\(Date().formatted(.iso8601.year().month().day()))"
@@ -752,10 +852,14 @@ final class Studio: ObservableObject {
                 let rows = clip.map { media in
                     lines.filter { $0.session == media.id }
                 } ?? lines
-                try Transcript.render(rows, subtitle: subtitle, annotated: !subtitle, book: book, absolute: absolute,
-                                      origin: clip?.origin ?? 0)
-                    .write(to: url, atomically: true, encoding: .utf8)
-                if !busy && (clip == nil || only) { unsaved = false }
+                let contents = Transcript.render(rows, subtitle: subtitle, annotated: !subtitle, book: book,
+                                                 absolute: absolute, origin: paired?.origin ?? 0)
+                if subtitle { try Subtitles.validateExport(contents, rows: rows) }
+                try PrivateOutput.save(contents, to: url)
+                if !busy {
+                    if let clip { unsavedSessions.remove(clip.id) }
+                    else { unsavedSessions.removeAll() }
+                }
                 flash("保存しました")
             } catch { self.error = error.localizedDescription }
         }
@@ -764,16 +868,17 @@ final class Studio: ObservableObject {
     func reset() {
         guard !busy else { return }
         replay.clear()
+        dictation = DictationBuffer()
+        forgetDictation()
         clips = []
-        keepAudio = false
         lines = []
         indexLines()
         book = SpeakerBook()
-        speed = Performance()
-        elapsed = 0
+        statistics.speed = Performance()
+        statistics.elapsed = 0
         error = nil
         notice = nil
-        unsaved = false
+        unsavedSessions.removeAll()
     }
 
     func enableInsertion() {

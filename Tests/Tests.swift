@@ -63,6 +63,21 @@ struct Tests {
         try require(!tail.enabled, "reading earlier text stays unpinned during incremental updates")
         tail.update(distance: 4, userMoved: true)
         try require(tail.enabled, "scrolling back to the end resumes follow")
+        var changes = TranscriptChanges()
+        changes.record(from: 0)
+        changes.record(from: 10_000)
+        changes.record(from: 9_998)
+        changes.record(from: 10_001)
+        try require(changes.since(1) == (9_998, false) && changes.since(3) == (10_001, false),
+                    "coalesced batches update only the affected suffix for each panel")
+        changes.record(from: nil)
+        try require(changes.since(4) == (Int.max, true) && changes.since(1) == (9_998, true),
+                    "renaming a speaker refreshes labels across concurrent drafts")
+        for _ in 0..<32 { changes.record(from: 10_002) }
+        try require(changes.since(4) == (0, true) && changes.since(5) == (10_002, false),
+                    "a stale panel safely reloads after the change history rolls over")
+        changes.record(from: 0)
+        try require(changes.since(6).first == 0, "document resets invalidate the entire suffix")
         let session = UUID()
         let rows = [
             Line(id: UUID(), track: .mic, start: 10, end: 12, text: "Yes.", preview: false, session: session),
@@ -72,6 +87,8 @@ struct Tests {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: folder) }
+        try checkPrivateFiles(folder)
+        try checkIncrementalUpdates()
         let clip = MediaClip(id: session, url: folder, origin: 9, rows: rows)
         try require(clip.cues.count == 2 && clip.active(at: 1).first?.id == rows[0].id &&
                     clip.active(at: 2.1).count == 2 && clip.active(at: 3).first?.id == rows[1].id &&
@@ -89,6 +106,10 @@ struct Tests {
                 }
             }
             guard let recorded = try writer.finish(duration: 4.25) else { throw Problem("no WAV") }
+            let mode = try recorded.resourceValues(forKeys: [.isRegularFileKey])
+            let attrs = try FileManager.default.attributesOfItem(atPath: recorded.path)
+            try require(mode.isRegularFile == true && attrs[.posixPermissions] as? Int == 0o600,
+                        "owner-only WAV recording")
             let audio = try AVAudioFile(forReading: recorded)
             let block = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: UInt32(audio.length))!
             try audio.read(into: block)
@@ -252,6 +273,14 @@ struct Tests {
                     "subtitle keeps media time after rename and clock toggle")
         book.rename(ident, to:"")
         try require(book.name(ident) == "話者 1", "restore original speaker name")
+        try require(!DictationTarget.accepts(role: kAXWindowRole, editable: nil) &&
+                    !DictationTarget.accepts(role: kAXGroupRole, editable: nil) &&
+                    !DictationTarget.accepts(role: "AXWebArea", editable: nil) &&
+                    DictationTarget.accepts(role: kAXGroupRole, editable: nil, canReplace: true) &&
+                    !DictationTarget.accepts(role: kAXTextFieldRole, editable: false) &&
+                    DictationTarget.accepts(role: kAXTextAreaRole, editable: nil) &&
+                    DictationTarget.accepts(role: "AXWebArea", editable: true),
+                    "reject an unidentified or read-only target while accepting editors")
         if CommandLine.arguments.contains("--pasteboard") {
             let board = NSPasteboard.withUniqueName()
             defer { board.releaseGlobally() }
@@ -266,6 +295,21 @@ struct Tests {
             board.setString("変更後", forType: .string)
             second.restore()
             try require(board.string(forType: .string) == "変更後", "a later copy takes precedence")
+            for type in TemporaryPasteboard.protectedTypes {
+                board.clearContents()
+                let plain = NSPasteboardItem(), protected = NSPasteboardItem()
+                plain.setString("first", forType: .string)
+                protected.setString("protected", forType: .string)
+                protected.setData(Data(), forType: type)
+                try require(board.writeObjects([plain, protected]), "prepare a protected clipboard item")
+                let change = board.changeCount
+                let blocked = try? TemporaryPasteboard(board, text: "replacement")
+                try require(blocked == nil && change == board.changeCount && board.pasteboardItems?.count == 2,
+                            "a protected secondary item leaves the pasteboard intact")
+            }
+            board.clearContents()
+            let empty = try TemporaryPasteboard(board, text: "temporary")
+            try require(empty.restore() && (board.pasteboardItems ?? []).isEmpty, "restore empty pasteboard")
         }
         do {
             func answer(_ s: String) -> Recognition { Recognition(text: s, words: []) }
@@ -695,6 +739,86 @@ struct Tests {
                             "live capture saves resampled input including short converter tail")
                 try require(!tagged.contains(.system), "diarization off produces no speaker labels")
             }
+        }
+    }
+
+    static func checkIncrementalUpdates() throws {
+        var screen = [Line](), changes = DraftRows(), index = TranscriptIndex()
+        let session = UUID(), a = UUID(), b = UUID()
+        func line(_ id: UUID, _ start: Double, _ source: Track, _ text: String, _ preview: Bool) -> Line {
+            Line(id: id, track: source, start: start, end: start + 1, text: text, preview: preview, session: session)
+        }
+        let batches = [
+            [line(a, 0, .mic, "こんにちは", true), line(UUID(), 2, .mic, "次", true)],
+            [line(b, 1, .system, "Yes", true)],
+            [line(a, 0, .mic, "こんにちは。", false)],
+            [line(b, 1, .system, "", false)],
+            [line(UUID(), 3, .mic, "おはよう", false)],
+            [line(UUID(), 2, .system, "Hello", false)]
+        ]
+        for batch in batches {
+            let before = screen
+            let update = changes.replace(batch, in: &screen)
+            index.update(screen, batch: update, change: changes)
+            var reference = TranscriptIndex()
+            reference.rebuild(screen)
+            try require(reference.characters == index.characters && reference.markers == index.markers &&
+                        before.prefix(changes.changedFrom) == screen.prefix(changes.changedFrom),
+                        "changed suffix matches full reindex after a multi-track update")
+        }
+        var buffer = DictationBuffer()
+        let before = Transcript.render(screen, subtitle: true)
+        let ignored = buffer.append([line(UUID(), 0, .mic, "draft", true)])
+        let first = buffer.append([line(UUID(), 0, .mic, "Private", false)])
+        let next = buffer.append([line(UUID(), 1, .mic, "message", false)])
+        try require(ignored.isEmpty && first == "Private" && next == " message" &&
+                    buffer.text == "Private message" && before == Transcript.render(screen, subtitle: true) &&
+                    !before.contains("Private"), "editor dictation buffer excludes drafts and stays outside SRT")
+    }
+
+    static func checkPrivateFiles(_ folder: URL) throws {
+        let url = folder.appendingPathComponent("example.srt")
+        let prefix = "1\n00:00:00,000 --> 00:00:01,000\n"
+        let session = UUID()
+        func read(_ file: URL) throws -> Subtitles {
+            try Subtitles.read(file, duration: 2, session: session, origin: 0)
+        }
+        try PrivateOutput.save(prefix + "first", to: url)
+        try PrivateOutput.save(prefix + "second", to: url)
+        let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+        let restored = try read(url)
+        try Subtitles.validateExport(Transcript.render(restored.rows, subtitle: true), rows: restored.rows)
+        for value in ["text\n\nnext", String(repeating: "x", count: Subtitles.bodyLimit + 1)] {
+            var invalid = restored.rows
+            invalid[0].text = value
+            let output = Transcript.render(invalid, subtitle: true)
+            var rejected = false
+            do {
+                try Subtitles.validateExport(output, rows: invalid)
+                try PrivateOutput.save(output, to: url)
+            } catch { rejected = true }
+            let original = try read(url)
+            try require(rejected && original.rows.first?.text == "second", "unreadable SRT edits cannot overwrite an export")
+        }
+        try require(attrs[.posixPermissions] as? Int == 0o600 && restored.rows.first?.text == "second",
+                    "atomic subtitle replacement retains private permissions")
+        let link = folder.appendingPathComponent("linked.srt")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
+        try require((try? read(link)) == nil && (try? read(folder)) == nil, "skip links and non-regular subtitle inputs")
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: UInt64(Subtitles.byteLimit+1))
+        try handle.close()
+        try require((try? read(url)) == nil, "refuse oversized files before decoding")
+        for count in [8,9] {
+            let actors = (1...count).map(String.init).joined(separator: "＋")
+            try PrivateOutput.save(prefix + "【Mac · \(actors)】test", to: url)
+            let parsed = try? read(url)
+            try require((parsed != nil) == (count == 8), "speaker count boundary \(count)")
+        }
+        for size in [Subtitles.bodyLimit,Subtitles.bodyLimit+1] {
+            try PrivateOutput.save(prefix + String(repeating: "x", count: size), to: url)
+            let parsed = try? read(url)
+            try require((parsed != nil) == (size == Subtitles.bodyLimit), "body size boundary \(size)")
         }
     }
 

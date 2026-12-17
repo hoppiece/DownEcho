@@ -135,7 +135,7 @@ struct Sidebar: View {
                                 else { studio.keepAudio = enabled }
                             }
                         )).toggleStyle(.switch).controlSize(.small)
-                            .accessibilityLabel("録音を保存").help("停止時に WAV で保存。⌘ を2回の音声入力は対象外")
+                            .accessibilityLabel("録音を保存").help("開始時から WAV に保存。⌘ を2回の音声入力は対象外")
                         if studio.keepAudio && (!studio.busy || studio.recording), let folder = studio.recordingFolder {
                             Button { studio.chooseFolder() } label: {
                                 HStack {

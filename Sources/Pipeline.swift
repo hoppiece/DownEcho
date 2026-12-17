@@ -56,11 +56,17 @@ struct Line: Identifiable, Equatable {
 // Match by phrase plus ordinal so simultaneous tracks never erase each other.
 struct DraftRows {
     private var ids = [UUID: [UUID]]()
+    private(set) var changedFrom = 0
+    private(set) var removed = [UUID]()
     mutating func replace(_ incoming: [Line], in document: inout [Line]) -> [Line] {
+        changedFrom = document.count
+        removed.removeAll(keepingCapacity: true)
         guard let first = incoming.first else { return [] }
         let previous = ids.removeValue(forKey: first.id) ?? []
         for id in previous.reversed() {
             if let index = document.lastIndex(where: { $0.id == id && $0.preview }) {
+                changedFrom = min(index, changedFrom)
+                removed.append(id)
                 document.remove(at: index)
             }
         }
@@ -70,10 +76,63 @@ struct DraftRows {
             let row = rows[i]
             guard !row.text.isEmpty || row.incomplete else { continue }
             let index = document.lastIndex { $0.start <= row.start }.map { $0 + 1 } ?? 0
+            changedFrom = min(index, changedFrom)
             document.insert(row, at: index)
         }
         if first.preview { ids[first.id] = rows.map(\.id) }
         return rows
+    }
+}
+
+// SwiftUI may coalesce several batches before a panel gets an update.
+// Keep a bounded history so each panel can catch up independently.
+struct TranscriptChanges {
+    private(set) var revision = 0
+    private var recent = [Int?]()  // nil = speaker names only
+
+    mutating func record(from first: Int?) {
+        if recent.count == 32 { recent.removeFirst() }
+        recent.append(first)
+        revision += 1
+    }
+
+    func since(_ previous: Int) -> (first: Int, labels: Bool) {
+        guard previous >= revision - recent.count, previous <= revision else { return (0, true) }
+        var first = Int.max
+        var labels = false
+        for change in recent.suffix(revision - previous) {
+            if let change { first = min(first, change) }
+            else { labels = true }
+        }
+        return (first, labels)
+    }
+}
+
+// Committed rows are immutable while a session is running. Only the
+// suffix affected by the interleaved draft streams can change markers.
+struct TranscriptIndex {
+    private(set) var markers = Set<UUID>()
+    private(set) var characters = 0
+
+    mutating func rebuild(_ rows: [Line]) {
+        markers.removeAll(keepingCapacity: true)
+        characters = 0
+        for i in rows.indices {
+            if !rows[i].preview { characters += rows[i].text.count }
+            updateMarker(rows, i)
+        }
+    }
+
+    mutating func update(_ rows: [Line], batch: [Line], change: DraftRows) {
+        for line in batch where !line.preview { characters += line.text.count }
+        markers.subtract(change.removed)
+        for i in change.changedFrom..<rows.count { updateMarker(rows, i) }
+    }
+
+    private mutating func updateMarker(_ rows: [Line], _ i: Int) {
+        if i == 0 || rows[i].track != rows[i-1].track || rows[i].session != rows[i-1].session {
+            markers.insert(rows[i].id)
+        } else { markers.remove(rows[i].id) }
     }
 }
 
@@ -170,7 +229,9 @@ final class Pipeline {
 
     init(directory: URL, decoder: Decoder, clean: Bool, tracks: [Track], diarize: Bool = true, language: SpeechLanguage = .auto,
          recordingFolder: URL? = nil, callback: @escaping (Event) -> Void) throws {
-        capacity = DispatchSemaphore(value: max(6, tracks.count * 3))
+        // File blocks are about a second. Double the former live headroom
+        // for temporary decode retries, while keeping both queues bounded.
+        capacity = DispatchSemaphore(value: tracks == [.file] ? 16 : max(12, tracks.count * 3))
         self.language = language
         offline = diarize && tracks == [.file]
         if diarize { diarizer = try Nemotron(directory: directory) }
@@ -274,6 +335,11 @@ final class Pipeline {
                     notify(.warning("話者分離のみ停止しました。\(error.localizedDescription)"))
                 }
             }
+            // Diarization may have taken long enough for a newer draft or a
+            // final to arrive. Keep the committed audio prefix, skip stale ASR.
+            if phrase.preview && (token.requested || backlog.withLock({
+                pendingFinals > 0 || drafts[phrase.track] != nil
+            })) { return }
             let multiple = Set((turns ?? []).map(\.speaker)).count > 1
             var review = reviews.removeValue(forKey: phrase.id) ?? PhraseReview()
             defer { if phrase.preview { reviews[phrase.id] = review } }
@@ -362,7 +428,7 @@ final class Pipeline {
         do { try recording.append(samples, at: position) }
         catch {
             self.recording = nil
-            notify(.recordingIssue("録音を停止しました。\(error.localizedDescription)"))
+            notify(.recordingIssue(recording.failure(error)))
         }
     }
 
@@ -372,14 +438,19 @@ final class Pipeline {
             do {
                 let file = try AVAudioFile(forReading: url)
                 let format = file.processingFormat
-                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192), file.length > 0
+                let frames = AVAudioFrameCount(min(65536, max(8192, format.sampleRate)))
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames), file.length > 0
                 else { throw Problem("音声のあるファイルを開いてください。") }
                 var reported = -1.0
                 while !token.requested && file.framePosition < file.length {
-                    let position = Double(file.framePosition) / format.sampleRate
-                    try file.read(into: buffer)
-                    if buffer.frameLength == 0 { break }
-                    try feed(.file, buffer: buffer, at: position)
+                    let more = try autoreleasepool { () throws -> Bool in
+                        let position = Double(file.framePosition) / format.sampleRate
+                        try file.read(into: buffer)
+                        guard buffer.frameLength > 0 else { return false }
+                        try feed(.file, buffer: buffer, at: position)
+                        return true
+                    }
+                    guard more else { break }
                     let fraction = Double(file.framePosition) / Double(file.length)
                     if fraction - reported >= 0.005 || fraction >= 1 {
                         notify(.progress(fraction, Double(file.framePosition) / format.sampleRate))
@@ -425,7 +496,7 @@ final class Pipeline {
             do {
                 if let url = try recording.finish(duration: duration) { notify(.recorded(url)) }
                 else { notify(.recordingIssue("音声が届かなかったため録音は保存されませんでした。")) }
-            } catch { notify(.recordingIssue("録音を保存できませんでした。\(error.localizedDescription)")) }
+            } catch { notify(.recordingIssue(recording.failure(error))) }
         }
         // Results reach the main queue before .done, including the last word.
         inference.async { [self] in
@@ -453,10 +524,12 @@ enum Transcript {
         return clock(Double(ms / 1000)) + String(format: ",%03d", ms % 1000)
     }
 
+    static func needsSpace(_ a: Character, _ b: Character) -> Bool {
+        a.isASCII && b.isASCII && (a.isLetter || a.isNumber || ".!?,:;".contains(a)) &&
+            (b.isLetter || b.isNumber)
+    }
     static func join(_ left: String, _ right: String) -> String {
-        guard let a = left.last, let b = right.first, a.isASCII, b.isASCII,
-              (a.isLetter || a.isNumber || ".!?,:;".contains(a)), b.isLetter || b.isNumber
-        else { return left + right }
+        guard let a = left.last, let b = right.first, needsSpace(a, b) else { return left + right }
         return left + " " + right
     }
 

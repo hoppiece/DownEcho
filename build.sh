@@ -20,6 +20,8 @@ if [[ "$MODE" == app ]]; then
     [[ "$APP" == */DownEcho.app ]] || { echo "Expected a path ending in DownEcho.app" >&2; exit 2; }
 fi
 cd "$ROOT"
+temp="$(mktemp -d "$WORK/build.XXXXXXXX")"
+trap 'rm -rf "$temp"' EXIT
 
 verify() {
     local digest
@@ -36,9 +38,10 @@ fetch() {
         verify "$path" "$sha"
         return
     fi
-    curl --proto '=https' --proto-redir '=https' -fL --retry 3 --progress-bar "$url" -o "$path.part"
-    verify "$path.part" "$sha"
-    mv "$path.part" "$path"
+    local part="$temp/download.part"
+    curl --proto '=https' --proto-redir '=https' -fL --retry 3 --progress-bar "$url" -o "$part"
+    verify "$part" "$sha"
+    mv "$part" "$path"
 }
 
 models=()
@@ -57,8 +60,6 @@ while read -r kind name sha url; do
 done < Dependencies.lock
 
 # Only use files unpacked from the verified archive for this build.
-temp="$(mktemp -d "$WORK/build.XXXXXXXX")"
-trap 'rm -rf "$temp"' EXIT
 unzip -oq "$runtime" -d "$temp"
 FW="$temp/TranscribeCpp.xcframework/macos-arm64_x86_64"
 FLAGS=(-swift-version 5 -target arm64-apple-macosx15.0 -module-cache-path "$WORK/cache")
@@ -106,7 +107,11 @@ compileSwift Icon.swift -o "$temp/icon"
 "$temp/icon" "$temp/DownEcho.iconset"
 iconutil -c icns "$temp/DownEcho.iconset" -o "$resources/DownEcho.icns"
 cp Info.plist "$bundle/Contents/"
-ditto Resources "$resources"
+mkdir -p "$resources/Licenses"
+for name in LICENSE-Apache-2 LICENSE-ggml LICENSE-nemotron LICENSE-silero \
+            LICENSE-transcribe Models NOTICE-nemotron NOTICE-silero; do
+    cp "Resources/Licenses/$name.txt" "$resources/Licenses/"
+done
 cp LICENSE NOTICE "$resources/"
 ditto "$FW/CTranscribe.framework" "$bundle/Contents/Frameworks/CTranscribe.framework"
 for name in "${models[@]}"; do

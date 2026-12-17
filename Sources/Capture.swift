@@ -71,6 +71,7 @@ struct PlaybackApp: Identifiable, Hashable {
 
     static func discover() throws -> [PlaybackApp] {
         var result = [String: PlaybackApp]()
+        var bundleIDs = [URL: String]()
         for process in try AudioHardwareSystem.shared.processes {
             guard let pid = try? process.pid, pid > 0, pid != getpid() else { continue }
             let app = NSRunningApplication(processIdentifier: pid)
@@ -78,14 +79,15 @@ struct PlaybackApp: Identifiable, Hashable {
             let fromURL = (app?.bundleURL ?? app?.executableURL).flatMap(enclosing)
             // Core Audio often exposes Chromium's helper with just the bundle
             // ID. Resolve the exact parent only if macOS recognizes the ID.
-            let helperParent: URL? = (reported ?? app?.bundleIdentifier).flatMap { id in
+            let helperParent: URL? = fromURL == nil ? (reported ?? app?.bundleIdentifier).flatMap { id in
                 guard let suffix = id.range(of: ".helper", options: [.caseInsensitive, .backwards]),
                       suffix.upperBound == id.endIndex || id[suffix.upperBound] == "." else { return nil }
                 let parentID = String(id[..<suffix.lowerBound])
                 return NSWorkspace.shared.urlForApplication(withBundleIdentifier: parentID)
-            }
+            } : nil
             let outer = fromURL ?? helperParent
-            let bundle = outer.flatMap { Bundle(url: $0)?.bundleIdentifier } ?? reported ?? app?.bundleIdentifier
+            if let outer, bundleIDs[outer] == nil { bundleIDs[outer] = Bundle(url: outer)?.bundleIdentifier }
+            let bundle = outer.flatMap { bundleIDs[$0] } ?? reported ?? app?.bundleIdentifier
             let key = (bundle?.isEmpty == false ? bundle : nil) ?? "pid-\(pid)"
             let name = outer.map { $0.deletingPathExtension().lastPathComponent }
                 ?? app?.localizedName ?? key
@@ -158,6 +160,7 @@ func ownedBuffer(_ list: UnsafePointer<AudioBufferList>, format: AVAudioFormat) 
 final class Resampler {
     private let target = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
     private var converter: AVAudioConverter?
+    private var scratch: AVAudioPCMBuffer?
 
     func convert(_ buffer: AVAudioPCMBuffer) throws -> [Float] {
         if converter?.inputFormat != buffer.format {
@@ -176,8 +179,13 @@ final class Resampler {
     }
 
     private func pull(_ buffer: AVAudioPCMBuffer?, capacity: UInt32) throws -> [Float] {
-        guard let converter, let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity)
+        // Confined to the signal queue. The returned array owns its samples.
+        if (scratch?.frameCapacity ?? 0) < capacity {
+            scratch = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity)
+        }
+        guard let converter, let out = scratch
         else { throw Problem("音声を 16 kHz に変換できません") }
+        out.frameLength = 0
         var supplied = false
         var error: NSError?
         let result = converter.convert(to: out, error: &error) { _, state in

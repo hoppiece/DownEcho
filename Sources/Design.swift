@@ -16,6 +16,9 @@ struct TranscriptView: View {
         .sheet(item: $editing) { row in
             VStack(alignment: .leading, spacing: 14) {
                 Text("発話を編集").font(.headline)
+                if studio.replay.selected?.id == row.session {
+                    EditPlayback(replay: studio.replay)
+                }
                 TextEditor(text: $draft).font(.body)
                     .frame(minWidth: 360, idealWidth: 430, minHeight: 120, idealHeight: 145)
                     .border(Color(nsColor: .separatorColor))
@@ -34,6 +37,23 @@ struct TranscriptView: View {
                 }
             }.padding(20)
         }
+    }
+}
+
+private struct EditPlayback: View {
+    @ObservedObject var replay: Replay
+
+    var body: some View {
+        HStack {
+            Button("5秒戻る", systemImage: "gobackward.5") { replay.seek(replay.time - 5) }
+                .keyboardShortcut(.leftArrow, modifiers: [.command, .option]).help("5秒戻る")
+            Button(replay.playing ? "一時停止" : "再生", systemImage: replay.playing ? "pause.fill" : "play.fill") {
+                replay.toggle()
+            }.keyboardShortcut("p", modifiers: [.command, .option])
+            Button("5秒進む", systemImage: "goforward.5") { replay.seek(replay.time + 5) }
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .option]).help("5秒進む")
+            Text(Transcript.clock(replay.time)).monospacedDigit().foregroundStyle(.secondary)
+        }.labelStyle(.iconOnly).buttonStyle(.borderless)
     }
 }
 
@@ -89,11 +109,13 @@ private enum RowStyle {
         p.lineBreakMode = .byWordWrapping
         return p
     }()
+    static let regular: [NSAttributedString.Key: Any] = [
+        .font: font, .paragraphStyle: paragraph, .foregroundColor: NSColor.labelColor
+    ]
+    static let provisional = regular.merging([.foregroundColor: NSColor.secondaryLabelColor]) { _, new in new }
     static func body(_ text: String, preview: Bool) -> NSAttributedString {
-        NSAttributedString(string: text.isEmpty ? "未認識" : text, attributes: [
-            .font: font, .paragraphStyle: paragraph,
-            .foregroundColor: preview || text.isEmpty ? NSColor.secondaryLabelColor : NSColor.labelColor
-        ])
+        NSAttributedString(string: text.isEmpty ? "未認識" : text,
+                           attributes: preview || text.isEmpty ? provisional : regular)
     }
     static func field() -> NSTextField {
         let text = NSTextField(wrappingLabelWithString: "")
@@ -105,7 +127,7 @@ private enum RowStyle {
     }
     static func inset(_ width: CGFloat) -> CGFloat { max(24, floor((width - 830) / 2)) }
     static func textWidth(_ width: CGFloat, play: Bool) -> CGFloat {
-        max(80, width - 2 * inset(width) - (play ? 28 : 0))
+        max(80, min(830, width - 48) - (play ? 28 : 0))
     }
 }
 
@@ -276,7 +298,8 @@ private final class TranscriptCell: NSTableCellView {
     }
 
     private func updateButtons() {
-        let show = (inside || NSWorkspace.shared.isVoiceOverEnabled) && line?.preview == false
+        let show = (inside || NSWorkspace.shared.isVoiceOverEnabled || NSApp.isFullKeyboardAccessEnabled)
+            && line?.preview == false
         copyButton.isHidden = !show
         pencil.isHidden = !show || busy
     }
@@ -326,6 +349,7 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
     private var busy = false
     private var absolute = false
     private var lastSize = NSSize.zero
+    private var deferredResize = false
     private var tail = TailFollow()
     private var changing = false
     private var dragging = false
@@ -376,6 +400,33 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
     required init?(coder: NSCoder) { fatalError() }
     deinit { NotificationCenter.default.removeObserver(self) }
 
+    private func resizeRows(visibleOnly: Bool) {
+        heights.removeAll(keepingCapacity: true)
+        guard !rows.isEmpty else { return }
+        let range = table.rows(in: table.visibleRect)
+        var indices = rows.indices
+        if visibleOnly && range.location != NSNotFound && range.location < rows.count {
+            indices = max(0, range.location - 6)..<min(rows.count, NSMaxRange(range) + 6)
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: indices))
+        }
+    }
+
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        guard deferredResize else { return }
+        deferredResize = false
+        let previous = anchor()
+        changing = true
+        resizeRows(visibleOnly: false)
+        if !reviewing && tail.enabled { pin() } else { restore(previous) }
+        lastY = scroll.contentView.bounds.minY
+        changing = false
+        updateJump()
+    }
+
     override func layout() {
         super.layout()
         let sizeChanged = bounds.size != lastSize
@@ -389,13 +440,11 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
         let contentWidth = max(1, min(width, scroll.contentSize.width))
         let resized = abs(contentWidth - column.width) >= 0.5
         if resized {
+            let widthChanged = RowStyle.textWidth(column.width, play: false) != RowStyle.textWidth(contentWidth, play: false)
             column.width = contentWidth
-            heights.removeAll(keepingCapacity: true)
-            if !rows.isEmpty {
-                NSAnimationContext.runAnimationGroup { context in
-                    context.duration = 0
-                    table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: rows.indices))
-                }
+            if widthChanged {
+                deferredResize = inLiveResize
+                resizeRows(visibleOnly: deferredResize)
             }
         }
         if (sizeChanged || resized) && !rows.isEmpty && !dragging {
@@ -428,10 +477,11 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
         return cell
     }
 
-    private func refreshVisible() {
+    private func refreshVisible(from first: Int, also ids: Set<UUID>) {
         let range = table.rows(in: table.visibleRect)
         guard range.location != NSNotFound else { return }
         for i in range.location..<NSMaxRange(range) where rows.indices.contains(i) {
+            guard i >= first || ids.contains(rows[i].id) else { continue }
             (table.view(atColumn: 0, row: i, makeIfNecessary: false) as? TranscriptCell)?.configure(rows[i], in: self)
         }
     }
@@ -455,7 +505,7 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
         self.studio = studio
         self.edit = edit
         let nextActive = Set(cursor.active.map(\.id))
-        let dataChanged = revision != studio.revision || rows.count != studio.lines.count
+        let dataChanged = revision != studio.changes.revision || rows.count != studio.lines.count
         let flagsChanged = absolute != studio.absolute || busy != studio.busy
         let seek = cursor.jump != lastJump
         let cueChanged = focus != cursor.focus
@@ -474,6 +524,8 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
         if !studio.busy && seek { reviewing = true; followingAudio = true }
         let previous = anchor()
         let oldMedia = media
+        let activeChanges = active.symmetricDifference(nextActive)
+        var refreshFrom = flagsChanged ? 0 : Int.max
         media = Set(studio.clips.map(\.id))
         absolute = studio.absolute
         busy = studio.busy
@@ -481,29 +533,35 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
         focus = busy ? nil : cursor.focus
         lastJump = cursor.jump
         if dataChanged || media != oldMedia {
-            revision = studio.revision
-            let old = rows
-            rows = studio.lines
+            let delta = studio.changes.since(revision)
+            let first = media == oldMedia ? min(delta.first, rows.count, studio.lines.count) : 0
+            refreshFrom = min(refreshFrom, delta.labels ? 0 : first)
+            revision = studio.changes.revision
+            let oldCount = rows.count
+            for i in first..<oldCount where i >= studio.lines.count || rows[i].id != studio.lines[i].id {
+                positions.removeValue(forKey: rows[i].id)
+                heights.removeValue(forKey: rows[i].id)
+            }
             var changed = IndexSet()
-            for i in rows.indices {
-                let row = rows[i]
-                let moved = i >= old.count || row.id != old[i].id
-                if moved || row.text != old[i].text || media.contains(row.session) != oldMedia.contains(row.session) {
+            for i in first..<studio.lines.count {
+                let row = studio.lines[i]
+                let moved = i >= oldCount || row.id != rows[i].id
+                if moved || row.text != rows[i].text || row.preview != rows[i].preview ||
+                    media.contains(row.session) != oldMedia.contains(row.session) {
                     heights[row.id] = nil
                     changed.insert(i)
                 }
             }
-            for (index, oldRow) in old.enumerated() where index >= rows.count || oldRow.id != rows[index].id {
-                positions[oldRow.id] = nil
-                heights[oldRow.id] = nil
-            }
+            // Keep independent storage. Sharing the array with Studio forces
+            // a full copy on its next draft mutation.
+            rows.replaceSubrange(first..., with: studio.lines[first...])
             for i in changed { positions[rows[i].id] = i }
             if heights.count > rows.count + 32 { heights = heights.filter { positions[$0.key] != nil } }
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0
-                if old.isEmpty { table.reloadData() }
+                if oldCount == 0 { table.reloadData() }
                 else {
-                    if old.count != rows.count { table.noteNumberOfRowsChanged() }
+                    if oldCount != rows.count { table.noteNumberOfRowsChanged() }
                     if !changed.isEmpty { table.noteHeightOfRows(withIndexesChanged: changed) }
                 }
             }
@@ -513,7 +571,7 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
             }
         }
         if reviewing && followingAudio && !dragging && (seek || cueChanged) { reveal() }
-        refreshVisible()
+        refreshVisible(from: refreshFrom, also: activeChanges)
     }
 
     private var targetRect: NSRect? {

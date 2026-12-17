@@ -219,7 +219,7 @@ final class Decoder {
                    review: inout PhraseReview) throws -> Recognition? {
         let pcm = phrase.samples
         let result = try decode(pcm, clean: clean, language: language, timing: timing,
-                                splitsLeft: phrase.preview ? 0 : 2)
+                                splitsLeft: phrase.preview ? 0 : 2, refineTiming: !phrase.preview)
         if phrase.preview {
             return review.display(result, samples: pcm.count) ? result : nil
         }
@@ -263,7 +263,7 @@ final class Decoder {
 
     // Called only on the serial recognition queue. No sockets or audio files.
     func decode(_ pcm: [Float], clean: Bool, language: SpeechLanguage, timing: Bool,
-                splitsLeft: Int = 2) throws -> Recognition {
+                splitsLeft: Int = 2, refineTiming: Bool = true) throws -> Recognition {
         guard let session else { throw Problem("音声認識エンジンは終了しました。") }
         guard pcm.count >= 320 else { return Recognition(text: "", words: []) }
         var params = transcribe_run_params()
@@ -288,8 +288,10 @@ final class Decoder {
         // A preview never competes with a final result for recovery work.
         if incomplete, splitsLeft > 0, pcm.count >= 38_400 {
             let cut = quietCut(pcm, from: 0, to: pcm.count)
-            let left = try decode(Array(pcm[..<cut]), clean: clean, language: language, timing: timing, splitsLeft: splitsLeft - 1)
-            let right = try decode(Array(pcm[cut...]), clean: clean, language: language, timing: timing, splitsLeft: splitsLeft - 1)
+            let left = try decode(Array(pcm[..<cut]), clean: clean, language: language, timing: timing,
+                                  splitsLeft: splitsLeft - 1, refineTiming: refineTiming)
+            let right = try decode(Array(pcm[cut...]), clean: clean, language: language, timing: timing,
+                                   splitsLeft: splitsLeft - 1, refineTiming: refineTiming)
             return left.joined(with: right, offsetMS: cut / 16)
         }
         if repeating {
@@ -298,7 +300,7 @@ final class Decoder {
         var alignment = timing ? words() : []
         // Auto may group an entire Japanese sentence into one word. Recover
         // token boundaries for speaker turns, keeping the original text.
-        if !incomplete && timing && language == .auto && alignment.count < 5 && text.count >= 6 &&
+        if refineTiming && !incomplete && timing && language == .auto && alignment.count < 5 && text.count >= 6 &&
             text.unicodeScalars.contains(where: { (0x3041...0x3096).contains($0.value) || (0x30a1...0x30fa).contains($0.value) }),
             let detail = try? decode(pcm, clean: clean, language: .ja, timing: true, splitsLeft: 0) {
             alignment = TimedWord.refine(alignment, text: text, detail: detail)

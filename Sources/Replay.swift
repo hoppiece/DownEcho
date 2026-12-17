@@ -25,17 +25,21 @@ final class Replay: ObservableObject {
     private var timer: Timer?
     private var preferred: UUID?
 
-    func select(_ clip: MediaClip) {
-        clear()
-        selected = clip
+    @discardableResult
+    func select(_ clip: MediaClip) -> Bool {
         do {
             let next = try AVAudioPlayer(contentsOf: clip.url)
+            guard next.duration > 0 else { throw Problem("空の音声です。") }
+            clear()
+            selected = clip
             next.enableRate = true
             next.rate = speed
             player = next
             duration = next.duration
+            return true
         } catch {
             issue?("音声を再生できません。「\(clip.url.lastPathComponent)」を確認してください。")
+            return false
         }
     }
 
@@ -59,7 +63,7 @@ final class Replay: ObservableObject {
 
     func from(_ row: Line, in clip: MediaClip, repeating: Bool = false) {
         let keepLoop = repeating || loop != nil
-        if selected?.id != clip.id { select(clip) }
+        if selected?.id != clip.id && !select(clip) { return }
         guard let cue = clip.cues.first(where: { $0.id == row.id }) else { return }
         preferred = cue.id
         loop = keepLoop ? cue : nil
