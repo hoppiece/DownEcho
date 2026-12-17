@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "あなたの声をこのMac内で文章に変換します。録音を選ぶと指定したフォルダに音声も保存します。";
+"NSAudioCaptureUsageDescription" = "通話や動画など、Macで再生している音声をこのMac内で文字に変換します。録音を選ぶと音声も保存します。画面の映像は取得しません。";

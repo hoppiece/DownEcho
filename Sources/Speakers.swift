@@ -89,12 +89,12 @@ final class Nemotron {
     private var positions: [Track: Int64] = [:]
 
     init(directory: URL) throws {
-        try check(backendStatus, "推論エンジンの準備に失敗しました")
+        try check(backendStatus, L("推論エンジンの準備に失敗しました"))
         var params = transcribe_model_load_params()
         transcribe_model_load_params_init(&params)
         params.backend = TRANSCRIBE_BACKEND_AUTO
         let path = directory.appendingPathComponent("Nemotron-3-Diarization-BF16.gguf").path
-        try check(transcribe_model_load_file(path, &params, &model), "Nemotron 3 を読み込めません")
+        try check(transcribe_model_load_file(path, &params, &model), L("Nemotron 3 を読み込めません"))
     }
     deinit {
         for session in streams.values { transcribe_diarize_session_free(session) }
@@ -107,8 +107,8 @@ final class Nemotron {
         transcribe_diarize_session_params_init(&settings)
         settings.n_threads = 4
         var session: OpaquePointer?
-        try check(transcribe_diarize_session_init(model, &settings, &session), "話者分離の準備に失敗しました")
-        guard let session else { throw Problem("話者分離の準備に失敗しました") }
+        try check(transcribe_diarize_session_init(model, &settings, &session), L("話者分離の準備に失敗しました"))
+        guard let session else { throw Problem(L("話者分離の準備に失敗しました")) }
         var options = transcribe_diarize_params()
         transcribe_diarize_params_init(&options)
         var config = transcribe_nemotron3_diar_diarize_ext()
@@ -120,7 +120,7 @@ final class Nemotron {
             return transcribe_diarize_stream_begin(session, &options)
         }
         if status != TRANSCRIBE_OK { transcribe_diarize_session_free(session) }
-        try check(status, "話者分離を開始できません")
+        try check(status, L("話者分離を開始できません"))
         streams[source] = session
         return session
     }
@@ -146,13 +146,13 @@ final class Nemotron {
         let zero = prefix.zero
         let limit = phrase.preview ? min(Segmenter.safePrefix, pcm.count) : pcm.count
         guard prefix.id == phrase.id, limit >= prefix.count else {
-            throw Problem("話者判定の音声区間が一致しません。")
+            throw Problem(L("話者判定の音声区間が一致しません。"))
         }
         if prefix.count < limit {
             let status = pcm.withUnsafeBufferPointer { buffer in
                 transcribe_diarize_stream_feed(session, buffer.baseAddress! + prefix.count, Int32(limit - prefix.count))
             }
-            try check(status, "話者分離に失敗しました")
+            try check(status, L("話者分離に失敗しました"))
         }
         if phrase.preview {
             prefix.count = limit
@@ -162,7 +162,7 @@ final class Nemotron {
             let pad = Self.lookahead
             try check(pad.withUnsafeBufferPointer {
                 transcribe_diarize_stream_feed(session, $0.baseAddress, Int32($0.count))
-            }, "話者分離に失敗しました")
+            }, L("話者分離に失敗しました"))
             positions[track] = zero + Int64(pcm.count + pad.count)
             prefixes[track] = nil
         }
@@ -175,10 +175,10 @@ final class Nemotron {
         let session = try stream(for: .file, offline: true)
         try check(pcm.withUnsafeBufferPointer {
             transcribe_diarize_stream_feed(session, $0.baseAddress, Int32($0.count))
-        }, "ファイルの話者分離に失敗しました")
+        }, L("ファイルの話者分離に失敗しました"))
         var progress = transcribe_diarize_result()
         transcribe_diarize_result_init(&progress)
-        try check(transcribe_diarize_get_result(session, &progress), "話者判定の進捗を取得できません")
+        try check(transcribe_diarize_get_result(session, &progress), L("話者判定の進捗を取得できません"))
         return progress.processed_ms
     }
 
@@ -193,7 +193,7 @@ final class Nemotron {
         func read(_ i: Int) throws -> transcribe_speaker_segment {
             var row = transcribe_speaker_segment()
             transcribe_speaker_segment_init(&row)
-            try check(transcribe_diarize_get_segment(session, Int32(i), &row), "話者区間を取得できません")
+            try check(transcribe_diarize_get_segment(session, Int32(i), &row), L("話者区間を取得できません"))
             return row
         }
         // Results include the entire meeting, sorted by speaker then time.
@@ -221,7 +221,7 @@ final class Nemotron {
 
     func finish() throws {
         for session in streams.values {
-            try check(transcribe_diarize_stream_flush(session), "話者分離を終了できません")
+            try check(transcribe_diarize_stream_flush(session), L("話者分離を終了できません"))
         }
     }
 }

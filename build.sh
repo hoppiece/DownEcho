@@ -81,13 +81,13 @@ fi
 compileSwift() {
     xcrun swiftc "${FLAGS[@]}" "$@"
 }
-plutil -lint Info.plist
+plutil -lint Info.plist Resources/{ja,en}.lproj/{Localizable,InfoPlist}.strings
 if [[ "$MODE" != app ]]; then
     compileSwift -F "$FW" -typecheck Sources/*.swift
     optimization="-Onone"
     if [[ "$MODE" == test ]]; then optimization="-O"; fi
     compileSwift "$optimization" -F "$FW" -framework CTranscribe -Xlinker -rpath -Xlinker "$FW" \
-        Sources/{Capture,Engine,Speakers,Pipeline,Recording,Subtitles,Dictation}.swift Tests/*.swift -o "$temp/tests"
+        Sources/{Localization,Capture,Engine,Speakers,Pipeline,Recording,Subtitles,Dictation}.swift Tests/*.swift -o "$temp/tests"
     if [[ "$MODE" == unit ]]; then
         "$temp/tests" --unit
     else
@@ -107,6 +107,10 @@ compileSwift Icon.swift -o "$temp/icon"
 "$temp/icon" "$temp/DownEcho.iconset"
 iconutil -c icns "$temp/DownEcho.iconset" -o "$resources/DownEcho.icns"
 cp Info.plist "$bundle/Contents/"
+for locale in ja en; do
+    mkdir -p "$resources/$locale.lproj"
+    cp "Resources/$locale.lproj/"{Localizable,InfoPlist}.strings "$resources/$locale.lproj/"
+done
 mkdir -p "$resources/Licenses"
 for name in LICENSE-Apache-2 LICENSE-ggml LICENSE-nemotron LICENSE-silero \
             LICENSE-transcribe Models NOTICE-nemotron NOTICE-silero; do

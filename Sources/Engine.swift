@@ -10,9 +10,9 @@ enum SpeechLanguage: String, CaseIterable {
     case auto, ja, en
     var title: String {
         switch self {
-        case .auto: return "自動"
-        case .ja: return "日本語"
-        case .en: return "英語"
+        case .auto: return L("自動")
+        case .ja: return L("日本語")
+        case .en: return L("英語")
         }
     }
 }
@@ -21,9 +21,9 @@ enum Track: Hashable {
     case mic, system, file, app(id: String, name: String)
     var rawValue: String {
         switch self {
-        case .mic: return "マイク"
+        case .mic: return L("マイク")
         case .system: return "Mac"
-        case .file: return "ファイル"
+        case .file: return L("ファイル")
         case .app(_, let name): return name
         }
     }
@@ -53,7 +53,7 @@ struct Phrase {
 func check(_ status: transcribe_status, _ context: String) throws {
     guard status == TRANSCRIBE_OK else {
         let detail = String(cString: transcribe_status_string(Int32(status.rawValue)))
-        throw Problem("\(context)（\(detail)）")
+        throw Problem(L("%@（%@）", context, detail))
     }
 }
 
@@ -209,7 +209,7 @@ final class Decoder {
     }
 
     init(directory: URL, contextLimit: Int32 = 0) throws {
-        try check(backendStatus, "推論エンジンを初期化できません")
+        try check(backendStatus, L("推論エンジンを初期化できません"))
         var params = transcribe_model_load_params()
         transcribe_model_load_params_init(&params)
         params.backend = TRANSCRIBE_BACKEND_AUTO
@@ -217,7 +217,7 @@ final class Decoder {
         var settings = transcribe_session_params()
         transcribe_session_params_init(&settings)
         settings.n_ctx = contextLimit  // default maximum in production, lower for regression tests
-        try check(transcribe_open(path, &params, &settings, &session), "Cohere Transcribe 2 を読み込めません")
+        try check(transcribe_open(path, &params, &settings, &session), L("Cohere Transcribe 2 を読み込めません"))
     }
 
     // A SwiftUI delegate can outlive C++ static destructors on NSApp exit.
@@ -282,7 +282,7 @@ final class Decoder {
     // Called only on the serial recognition queue. No sockets or audio files.
     func decode(_ pcm: [Float], clean: Bool, language: SpeechLanguage, timing: Bool,
                 splitsLeft: Int = 2, refineTiming: Bool = true) throws -> Recognition {
-        guard let session else { throw Problem("音声認識エンジンは終了しました。") }
+        guard let session else { throw Problem(L("音声認識エンジンは終了しました。")) }
         guard pcm.count >= 320 else { return Recognition(text: "", words: []) }
         var params = transcribe_run_params()
         transcribe_run_params_init(&params)
@@ -297,7 +297,7 @@ final class Decoder {
         // Both statuses carry a partial result. Handle them before the general
         // error check, while this session still owns this utterance's data.
         let partial = status == TRANSCRIBE_ERR_OUTPUT_TRUNCATED || status == TRANSCRIBE_ERR_OUTPUT_REPETITION
-        if !partial { try check(status, "音声認識に失敗しました") }
+        if !partial { try check(status, L("音声認識に失敗しました")) }
         let text = transcribe_full_text(session).map { String(cString: $0) }?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let repeating = Recognition.repeating(text)
@@ -343,16 +343,16 @@ final class Silero {
     private var model: OpaquePointer?
     private var state: OpaquePointer?
     init(directory: URL) throws {
-        try check(backendStatus, "発話検出を初期化できません")
+        try check(backendStatus, L("発話検出を初期化できません"))
         var params = transcribe_model_load_params()
         transcribe_model_load_params_init(&params)
         params.backend = TRANSCRIBE_BACKEND_CPU
         let path = directory.appendingPathComponent("silero-vad-v6.2-F32.gguf").path
-        try check(transcribe_model_load_file(path, &params, &model), "Silero VAD を読み込めません")
+        try check(transcribe_model_load_file(path, &params, &model), L("Silero VAD を読み込めません"))
         var settings = transcribe_vad_session_params()
         transcribe_vad_session_params_init(&settings)
         settings.n_threads = 1
-        try check(transcribe_vad_session_init(model, &settings, &state), "発話検出を開始できません")
+        try check(transcribe_vad_session_init(model, &settings, &state), L("発話検出を開始できません"))
     }
 
     deinit {
@@ -363,8 +363,8 @@ final class Silero {
     func probability(_ frame: ArraySlice<Float>) throws -> Float {
         precondition(frame.count == 512)
         let status = frame.withUnsafeBufferPointer { transcribe_vad_stream_feed(state, $0.baseAddress, 512) }
-        try check(status, "発話を検出できません")
-        guard let p = transcribe_vad_probs(state) else { throw Problem("発話確率を取得できません") }
+        try check(status, L("発話を検出できません"))
+        guard let p = transcribe_vad_probs(state) else { throw Problem(L("発話確率を取得できません")) }
         return p.pointee
     }
 

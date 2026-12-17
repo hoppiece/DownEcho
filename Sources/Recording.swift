@@ -61,7 +61,7 @@ final class Recording {
             let output = try AVAudioFile(forWriting: url, settings: settings)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             guard let pcm = AVAudioPCMBuffer(pcmFormat: output.processingFormat, frameCapacity: UInt32(Self.block))
-            else { throw Problem("録音用のメモリが不足しています。") }
+            else { throw Problem(L("録音用のメモリが不足しています。")) }
             buffer = pcm
             file = output
         } catch {
@@ -79,15 +79,15 @@ final class Recording {
     }
 
     func failure(_ error: Error) -> String {
-        let message = "録音を停止しました。\(error.localizedDescription)"
+        let message = L("録音を停止しました。%@", error.localizedDescription)
         guard written > 0 else { return message }
-        return message + "\n途中までの録音が残っています。\n" + url.path
+        return message + L("\n途中までの録音が残っています。\n") + url.path
     }
 
     func append(_ samples: [Float], at seconds: Double) throws {
         guard !samples.isEmpty else { return }
         let start = max(0, Int((seconds * Double(Self.rate)).rounded()))
-        guard start >= written else { throw Problem("入力間の遅延が大きいため、録音の同期が取れません。") }
+        guard start >= written else { throw Problem(L("入力間の遅延が大きいため、録音の同期が取れません。")) }
         var index = 0
         while index < samples.count {
             let frame = start + index
@@ -104,7 +104,7 @@ final class Recording {
     }
 
     private func flush(until limit: Int) throws {
-        guard let file, let dst = buffer.floatChannelData?[0] else { throw Problem("録音先に書き込めません。") }
+        guard let file, let dst = buffer.floatChannelData?[0] else { throw Problem(L("録音先に書き込めません。")) }
         while written < limit {
             let count = min(Self.block, limit - written)
             if let chunk = blocks.removeValue(forKey: written / Self.block) {

@@ -139,27 +139,27 @@ struct DictationTarget {
 
     init() throws {
         guard AXIsProcessTrusted() else {
-            throw Problem("アクセシビリティで DownEcho を許可し、もう一度開始してください。")
+            throw Problem(L("アクセシビリティで DownEcho を許可し、もう一度開始してください。"))
         }
         guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid() else {
-            throw Problem("ほかのアプリの入力欄で ⌘ を2回押してください。")
+            throw Problem(L("ほかのアプリの入力欄で ⌘ を2回押してください。"))
         }
         pid = app.processIdentifier
-        name = app.localizedName ?? "入力先"
+        name = app.localizedName ?? L("入力先")
         let ax = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(ax, 0.4)
         guard let focused = Self.child(ax, kAXFocusedUIElementAttribute) else {
-            throw Problem("入力欄を確認できません。入力先をクリックしてやり直してください。")
+            throw Problem(L("入力欄を確認できません。入力先をクリックしてやり直してください。"))
         }
         element = focused
         window = Self.child(ax, kAXFocusedWindowAttribute)
         document = window.flatMap { Self.attribute($0, kAXDocumentAttribute) as? String }
         let subrole = Self.attribute(focused, kAXSubroleAttribute) as? String
         guard !IsSecureEventInputEnabled(), subrole != kAXSecureTextFieldSubrole else {
-            throw Problem("保護された入力欄には音声入力できません。")
+            throw Problem(L("保護された入力欄には音声入力できません。"))
         }
         guard let role = Self.attribute(focused, kAXRoleAttribute) as? String else {
-            throw Problem("入力欄を確認できません。")
+            throw Problem(L("入力欄を確認できません。"))
         }
         let editable = Self.attribute(focused, "AXEditable") as? Bool
         var canReplace = DarwinBoolean(false)
@@ -169,7 +169,7 @@ struct DictationTarget {
             }
         }
         guard Self.accepts(role: role, editable: editable, canReplace: canReplace.boolValue) else {
-            throw Problem("文字を入力できる欄を選んでください。")
+            throw Problem(L("文字を入力できる欄を選んでください。"))
         }
     }
 
@@ -190,7 +190,7 @@ struct DictationTarget {
         let now = try DictationTarget()
         guard pid == now.pid, Self.same(window, now.window), document == now.document,
               CFEqual(element, now.element) else {
-            throw Problem("入力先が変わったため貼り付けを中止しました。")
+            throw Problem(L("入力先が変わったため貼り付けを中止しました。"))
         }
     }
 
@@ -201,12 +201,12 @@ struct DictationTarget {
         guard let source = CGEventSource(stateID: .privateState),
               let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
-        else { throw Problem("貼り付け操作を作成できません。") }
+        else { throw Problem(L("貼り付け操作を作成できません。")) }
         down.flags = .maskCommand
         up.flags = .maskCommand
         let lease = try TemporaryPasteboard(.general, text: text)
         do { try validate() } catch { lease.restore(); throw error }
-        guard lease.ownsContents else { throw Problem("クリップボードが変更されました。") }
+        guard lease.ownsContents else { throw Problem(L("クリップボードが変更されました。")) }
         down.postToPid(pid)
         up.postToPid(pid)
         return lease
@@ -226,7 +226,7 @@ final class TemporaryPasteboard {
     init(_ board: NSPasteboard, text: String) throws {
         self.board = board
         let before = board.changeCount
-        let failure = Problem("元のクリップボードを保護するため貼り付けを中止しました。")
+        let failure = Problem(L("元のクリップボードを保護するため貼り付けを中止しました。"))
         // Check every item's type list before requesting any promised data.
         let items = board.pasteboardItems ?? []
         guard !items.isEmpty || (board.types ?? []).isEmpty,
@@ -244,7 +244,7 @@ final class TemporaryPasteboard {
             copies.append(copy)
         }
         originals = copies
-        guard before == board.changeCount else { throw Problem("クリップボードが変更されました。") }
+        guard before == board.changeCount else { throw Problem(L("クリップボードが変更されました。")) }
         let item = NSPasteboardItem()
         guard item.setString(text, forType: .string),
               item.setData(Data(), forType: .init("org.nspasteboard.TransientType")),
@@ -253,7 +253,7 @@ final class TemporaryPasteboard {
         count = board.prepareForNewContents(with: .currentHostOnly)
         guard board.writeObjects([item]) else {
             restore()
-            throw Problem("クリップボードへ書き込めません。")
+            throw Problem(L("クリップボードへ書き込めません。"))
         }
         count = board.changeCount
     }
@@ -300,7 +300,7 @@ final class PasteQueue {
         }
         jobs.removeFirst()
         do {
-            if !modifiers.isEmpty { throw Problem("修飾キーを離してから音声入力してください。") }
+            if !modifiers.isEmpty { throw Problem(L("修飾キーを離してから音声入力してください。")) }
             let pending = try job.0.paste(job.1)
             lease = pending
             // Already posted events can still be in transit on cancellation.
@@ -311,7 +311,7 @@ final class PasteQueue {
                 guard ticket == generation else { return }
                 guard restored else {
                     cancel()
-                    job.2("元のクリップボードを復元できませんでした。")
+                    job.2(L("元のクリップボードを復元できませんでした。"))
                     return
                 }
                 job.2(nil)
@@ -329,7 +329,7 @@ final class DictationHUD {
     private var panel: NSPanel?
     private var hideJob: DispatchWorkItem?
     func listening(in application: String, preview: String? = nil) {
-        present("\(application) に入力中", preview: preview, active: true, temporary: false)
+        present(L("%@ に入力中", application), preview: preview, active: true, temporary: false)
     }
 
     func show(_ message: String, temporary: Bool = false) {
@@ -369,10 +369,10 @@ final class DictationHUD {
         let bottom = height - 10 - row
         if active {
             let icon = NSImageView(frame: NSRect(x: 13, y: bottom + 1, width: 17, height: 17))
-            icon.image = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "音声入力中")
+            icon.image = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: L("音声入力中"))
             icon.contentTintColor = .systemRed
             view.addSubview(icon)
-            let hint = NSTextField(labelWithString: "⌘ 2回で停止")
+            let hint = NSTextField(labelWithString: L("⌘ 2回で停止"))
             hint.font = .systemFont(ofSize: 12)
             hint.textColor = .secondaryLabelColor
             hint.alignment = .right

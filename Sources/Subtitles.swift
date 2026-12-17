@@ -20,20 +20,20 @@ struct Subtitles {
               zip(parsed.rows, expected).allSatisfy({ saved, original in
                   saved.text == original.text && saved.speakers?.count == original.speakers?.count
               }) else {
-            throw Problem("このままでは字幕を復元できません。本文の空行・長さ・話者名を確認するか、テキストで保存してください。")
+            throw Problem(L("このままでは字幕を復元できません。本文の空行・長さ・話者名を確認するか、テキストで保存してください。"))
         }
     }
-    private static let tooLarge = Problem("字幕が大きすぎます。8 MB、25,000件以内に分けてください。")
+    private static var tooLarge: Problem { Problem(L("字幕が大きすぎます。8 MB、25,000件以内に分けてください。")) }
 
     static func read(_ url: URL, duration: Double, session: UUID, origin: Double) throws -> Subtitles {
-        guard url.isFileURL else { throw Problem("ローカルの字幕ファイルを選択してください。") }
+        guard url.isFileURL else { throw Problem(L("ローカルの字幕ファイルを選択してください。")) }
         let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
-        guard fd >= 0 else { throw Problem("字幕ファイルを開けません。") }
+        guard fd >= 0 else { throw Problem(L("字幕ファイルを開けません。")) }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close() }
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
-            throw Problem("通常の字幕ファイルを選択してください。")
+            throw Problem(L("通常の字幕ファイルを選択してください。"))
         }
         guard info.st_size <= byteLimit else { throw tooLarge }
         // Also enforce the limit during reading in case the file grows.
@@ -43,7 +43,7 @@ struct Subtitles {
             guard data.count <= byteLimit else { throw tooLarge }
         }
         guard let text = String(data: data, encoding: .utf8) else {
-            throw Problem("字幕を UTF-8 形式で保存してください。")
+            throw Problem(L("字幕を UTF-8 形式で保存してください。"))
         }
         return try parse(text, duration: duration, session: session, origin: origin)
     }
@@ -73,8 +73,8 @@ struct Subtitles {
         func sourceTrack(_ name: String) -> Track {
             switch name {
             case "Mac": return .system
-            case "マイク": return .mic
-            case "ファイル": return .file
+            case "マイク", "Microphone": return .mic
+            case "ファイル", "File": return .file
             default: return .app(id: "srt-" + name, name: name)
             }
         }
@@ -84,21 +84,21 @@ struct Subtitles {
             if header.isEmpty { index += 1; continue }
             guard rows.count < cueLimit else { throw tooLarge }
             if Int(header) != nil { index += 1 }
-            let invalid = Problem("字幕の \(index + 1) 行目付近で時間または本文を読み取れません。")
+            let invalid = Problem(L("字幕の %@ 行目付近で時間または本文を読み取れません。", String(index + 1)))
             guard index < lines.count, lines[index].utf8.count <= 1024 else { throw invalid }
             let times = lines[index].components(separatedBy: "-->")
             guard times.count == 2, let start = seconds(times[0].trimmingCharacters(in: .whitespaces)),
                   let token = times[1].split(whereSeparator: \.isWhitespace).first,
                   let end = seconds(String(token)), end > start else { throw invalid }
             if start >= duration || end > duration + 0.5 {
-                throw Problem("字幕が音声の長さを超えています。この録音に対応する字幕を選んでください。")
+                throw Problem(L("字幕が音声の長さを超えています。この録音に対応する字幕を選んでください。"))
             }
             index += 1
             let from = index
             var length = 0
             while index < lines.count && !lines[index].trimmingCharacters(in: .whitespaces).isEmpty {
                 length += lines[index].utf8.count + (index > from ? 1 : 0)
-                guard length <= bodyLimit else { throw Problem("字幕の \(from + 1) 行目の発話が長すぎます。") }
+                guard length <= bodyLimit else { throw Problem(L("字幕の %@ 行目の発話が長すぎます。", String(from + 1))) }
                 index += 1
             }
             guard index > from else { throw invalid }
@@ -109,14 +109,14 @@ struct Subtitles {
                 let label = String(body[body.index(after: body.startIndex)..<close])
                 let fields = label.components(separatedBy: " · ")
                 // Preserve ordinary subtitles such as 【笑い】 verbatim.
-                if fields.count >= 2 || ["Mac", "マイク", "ファイル"].contains(label) {
+                if fields.count >= 2 || ["Mac", "マイク", "ファイル", "Microphone", "File"].contains(label) {
                     track = sourceTrack(fields[0])
                     if fields.count >= 2 {
                         let raw = fields.dropFirst().joined(separator: " · ")
                         speakers = []
-                        if raw != "話者不明" {
+                        if raw != "話者不明" && raw != "Unknown speaker" {
                             let people = raw.components(separatedBy: "＋")
-                            guard people.count <= 8 else { throw Problem("1件の字幕に指定できる話者は8人までです。") }
+                            guard people.count <= 8 else { throw Problem(L("1件の字幕に指定できる話者は8人までです。")) }
                             for name in people where !name.isEmpty {
                                 let number = ids[track]?[name] ?? ((ids[track]?.count ?? 0) + 1)
                                 ids[track, default: [:]][name] = number
@@ -132,7 +132,7 @@ struct Subtitles {
             rows.append(Line(id: UUID(), track: track, start: start + origin, end: min(duration, end) + origin,
                              text: body, preview: false, speakers: speakers, session: session))
         }
-        guard !rows.isEmpty else { throw Problem("字幕に発話が見つかりません。") }
+        guard !rows.isEmpty else { throw Problem(L("字幕に発話が見つかりません。")) }
         return Subtitles(rows: rows.sorted { $0.start < $1.start }, names: names)
     }
 }

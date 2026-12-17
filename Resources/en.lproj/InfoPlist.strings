@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "DownEcho transcribes your voice on this Mac. If you choose to record, audio is saved in the selected folder.";
+"NSAudioCaptureUsageDescription" = "DownEcho transcribes calls and other Mac audio on this Mac. If you choose to record, the audio is saved. The screen is not captured.";

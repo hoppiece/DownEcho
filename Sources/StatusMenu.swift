@@ -23,7 +23,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         self.item = item
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(refresh),
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
-        subscription = Publishers.CombineLatest3(studio.$phase, studio.$recording, studio.$error)
+        subscription = Publishers.CombineLatest4(studio.$phase, studio.$recording, studio.$error, studio.$interfaceLanguage)
             .receive(on: RunLoop.main).sink { [weak self] _ in self?.refresh() }
         refresh()
     }
@@ -34,7 +34,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         timer?.invalidate()
         timer = nil
         guard let button = item?.button else { return }
-        let title = recording ? "録音中" : (studio.error != nil ? "DownEcho を確認" : studio.phase.title)
+        let title = recording ? L("録音中") : (studio.error != nil ? L("DownEcho を確認") : studio.phase.title)
         button.toolTip = title
         button.setAccessibilityLabel("DownEcho · " + title)
         guard studio.busy else {
@@ -82,17 +82,17 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             option.target = self
             option.isEnabled = enabled && action != nil
         }
-        let source = studio.wantsInsertion ? "マイク入力" : studio.source.title
-        add(source + "  ·  " + (recording ? "録音中" : studio.phase.title))
-        add(studio.busy ? "停止" : "文字起こしを開始", #selector(toggle), enabled: studio.canToggle)
-        add("DownEcho を表示", #selector(show))
-        add("全文をコピー", #selector(copyAll), enabled: studio.hasContent)
+        let source = studio.wantsInsertion ? L("マイク入力") : studio.source.title
+        add(source + "  ·  " + (recording ? L("録音中") : studio.phase.title))
+        add(studio.busy ? L("停止") : L("文字起こしを開始"), #selector(toggle), enabled: studio.canToggle)
+        add(L("DownEcho を表示"), #selector(show))
+        add(L("全文をコピー"), #selector(copyAll), enabled: studio.hasContent)
         if !studio.recentDictation.isEmpty {
-            add("直前の音声入力をコピー", #selector(copyLast))
-            add("直前の音声入力を消去", #selector(forget))
+            add(L("直前の音声入力をコピー"), #selector(copyLast))
+            add(L("直前の音声入力を消去"), #selector(forget))
         }
         menu.addItem(.separator())
-        add("DownEcho を終了", #selector(quit))
+        add(L("DownEcho を終了"), #selector(quit))
     }
 
     @objc private func toggle() { studio.toggle() }

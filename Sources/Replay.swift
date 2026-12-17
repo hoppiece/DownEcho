@@ -29,7 +29,7 @@ final class Replay: ObservableObject {
     func select(_ clip: MediaClip) -> Bool {
         do {
             let next = try AVAudioPlayer(contentsOf: clip.url)
-            guard next.duration > 0 else { throw Problem("空の音声です。") }
+            guard next.duration > 0 else { throw Problem(L("空の音声です。")) }
             clear()
             selected = clip
             next.enableRate = true
@@ -38,7 +38,7 @@ final class Replay: ObservableObject {
             duration = next.duration
             return true
         } catch {
-            issue?("音声を再生できません。「\(clip.url.lastPathComponent)」を確認してください。")
+            issue?(L("音声を再生できません。「%@」を確認してください。", clip.url.lastPathComponent))
             return false
         }
     }
@@ -89,7 +89,7 @@ final class Replay: ObservableObject {
         if time >= duration - 0.005 { seek(loop?.start ?? 0) }
         if !playing {
             player.currentTime = time
-            guard player.play() else { issue?("再生を開始できません。出力デバイスを確認してください。"); return }
+            guard player.play() else { issue?(L("再生を開始できません。出力デバイスを確認してください。")); return }
             playing = true
             let tick = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in self?.tick() }
             timer = tick
@@ -146,37 +146,37 @@ struct ReplayBar: View {
 
     var body: some View {
         HStack(spacing: 11) {
-            Button("5秒戻る", systemImage: "gobackward.5") { replay.seek(replay.time - 5) }
-                .help("5秒戻る")
-            Button(replay.playing ? "一時停止" : "再生", systemImage: replay.playing ? "pause.fill" : "play.fill") {
+            Button(L("5秒戻る"), systemImage: "gobackward.5") { replay.seek(replay.time - 5) }
+                .help(L("5秒戻る"))
+            Button(replay.playing ? L("一時停止") : L("再生"), systemImage: replay.playing ? "pause.fill" : "play.fill") {
                 replay.toggle()
-            }.frame(width: 19).font(.title3).help(replay.playing ? "一時停止" : "再生")
-            Button("5秒進む", systemImage: "goforward.5") { replay.seek(replay.time + 5) }
-                .help("5秒進む")
+            }.frame(width: 19).font(.title3).help(replay.playing ? L("一時停止") : L("再生"))
+            Button(L("5秒進む"), systemImage: "goforward.5") { replay.seek(replay.time + 5) }
+                .help(L("5秒進む"))
             Text(clock(replay.time)).monospacedDigit()
             Slider(value: Binding(get: { replay.time }, set: { replay.seek($0) }),
                    in: 0...max(0.001, replay.duration))
-                .controlSize(.small).accessibilityLabel("再生位置")
+                .controlSize(.small).accessibilityLabel(L("再生位置"))
                 .accessibilityValue(Transcript.clock(replay.time))
             Text(clock(replay.duration)).monospacedDigit().foregroundStyle(.secondary)
-            Button(replay.loop == nil ? "発話を繰り返す" : "繰り返しを解除", systemImage: "repeat.1") {
+            Button(replay.loop == nil ? L("発話を繰り返す") : L("繰り返しを解除"), systemImage: "repeat.1") {
                 replay.toggleLoop()
             }
             .foregroundStyle(replay.loop == nil ? Color.secondary : Color.accentColor)
             .disabled(replay.cursor.active.isEmpty && replay.loop == nil)
-            .help(replay.loop == nil ? "この発話を繰り返す" : "繰り返しを解除")
-            Picker("再生速度", selection: $replay.speed) {
+            .help(replay.loop == nil ? L("この発話を繰り返す") : L("繰り返しを解除"))
+            Picker(L("再生速度"), selection: $replay.speed) {
                 ForEach([Float(0.5), 0.75, 1, 1.25, 1.5, 2], id: \.self) { speed in
                     Text(String(format: "%g×", speed)).tag(speed)
                 }
-            }.labelsHidden().fixedSize().controlSize(.small).help("再生速度")
+            }.labelsHidden().fixedSize().controlSize(.small).help(L("再生速度"))
             Menu {
                 if studio.clips.count > 1 {
                     ForEach(studio.clips) { clip in
                         Button {
                             replay.select(clip)
                         } label: {
-                            let title = "\(Transcript.clock(clip.origin))　\(clip.url.lastPathComponent)"
+                            let title = L("%@　%@", Transcript.clock(clip.origin), clip.url.lastPathComponent)
                             if clip.id == replay.selected?.id { Label(title, systemImage: "checkmark") }
                             else { Text(title) }
                         }
@@ -184,13 +184,13 @@ struct ReplayBar: View {
                     Divider()
                 }
                 if let clip = replay.selected {
-                    Button("Finder に表示") { NSWorkspace.shared.activateFileViewerSelecting([clip.url]) }
-                    Button("この音声の字幕を保存…") { studio.save(subtitle: true, clip: clip) }
+                    Button(L("Finder に表示")) { NSWorkspace.shared.activateFileViewerSelecting([clip.url]) }
+                    Button(L("この音声の字幕を保存…")) { studio.save(subtitle: true, clip: clip) }
                         .disabled(clip.cues.isEmpty)
                 }
-            } label: { Label("再生ファイル", systemImage: "ellipsis.circle") }
+            } label: { Label(L("再生ファイル"), systemImage: "ellipsis.circle") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .help(replay.selected?.url.lastPathComponent ?? "再生ファイル")
+                .help(replay.selected?.url.lastPathComponent ?? L("再生ファイル"))
         }
         .labelStyle(.iconOnly).buttonStyle(.plain)
         .font(.callout).padding(.horizontal, 19).frame(height: 42)

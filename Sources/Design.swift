@@ -15,7 +15,7 @@ struct TranscriptView: View {
         }
         .sheet(item: $editing) { row in
             VStack(alignment: .leading, spacing: 14) {
-                Text("発話を編集").font(.headline)
+                Text(L("発話を編集")).font(.headline)
                 if studio.replay.selected?.id == row.session {
                     EditPlayback(replay: studio.replay)
                 }
@@ -24,8 +24,8 @@ struct TranscriptView: View {
                     .border(Color(nsColor: .separatorColor))
                 HStack {
                     Spacer()
-                    Button("キャンセル") { editing = nil }.keyboardShortcut(.cancelAction)
-                    Button("変更") { studio.replace(row, with: draft); editing = nil }
+                    Button(L("キャンセル")) { editing = nil }.keyboardShortcut(.cancelAction)
+                    Button(L("変更")) { studio.replace(row, with: draft); editing = nil }
                         .keyboardShortcut(.defaultAction)
                         .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
@@ -39,13 +39,13 @@ private struct EditPlayback: View {
 
     var body: some View {
         HStack {
-            Button("5秒戻る", systemImage: "gobackward.5") { replay.seek(replay.time - 5) }
-                .keyboardShortcut(.leftArrow, modifiers: [.command, .option]).help("5秒戻る")
-            Button(replay.playing ? "一時停止" : "再生", systemImage: replay.playing ? "pause.fill" : "play.fill") {
+            Button(L("5秒戻る"), systemImage: "gobackward.5") { replay.seek(replay.time - 5) }
+                .keyboardShortcut(.leftArrow, modifiers: [.command, .option]).help(L("5秒戻る"))
+            Button(replay.playing ? L("一時停止") : L("再生"), systemImage: replay.playing ? "pause.fill" : "play.fill") {
                 replay.toggle()
             }.keyboardShortcut("p", modifiers: [.command, .option])
-            Button("5秒進む", systemImage: "goforward.5") { replay.seek(replay.time + 5) }
-                .keyboardShortcut(.rightArrow, modifiers: [.command, .option]).help("5秒進む")
+            Button(L("5秒進む"), systemImage: "goforward.5") { replay.seek(replay.time + 5) }
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .option]).help(L("5秒進む"))
             Text(Transcript.clock(replay.time)).monospacedDigit().foregroundStyle(.secondary)
         }.labelStyle(.iconOnly).buttonStyle(.borderless)
     }
@@ -58,20 +58,20 @@ private struct SpeakerEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("話者名").font(.headline)
+            Text(L("話者名")).font(.headline)
             TextField(id.initialName, text: $name).textFieldStyle(.roundedBorder)
                 .onSubmit { if name.count <= 40 { complete(name) } }
             if name.count > 40 {
-                Text("40文字以内で入力してください").foregroundStyle(.red).font(.callout)
+                Text(L("40文字以内で入力してください")).foregroundStyle(.red).font(.callout)
             } else {
-                Text("今回の「\(id.initialName)」に一括適用（\(id.track.rawValue)）")
+                Text(L("今回の「%@」に一括適用（%@）", id.initialName, id.track.rawValue))
                     .font(.callout).foregroundStyle(.secondary)
             }
             HStack {
-                Button("番号に戻す") { complete("") }
+                Button(L("番号に戻す")) { complete("") }
                 Spacer()
-                Button("キャンセル") { complete(nil) }.keyboardShortcut(.cancelAction)
-                Button("変更") { complete(name) }.keyboardShortcut(.defaultAction).disabled(name.count > 40)
+                Button(L("キャンセル")) { complete(nil) }.keyboardShortcut(.cancelAction)
+                Button(L("変更")) { complete(name) }.keyboardShortcut(.defaultAction).disabled(name.count > 40)
             }
         }.frame(width: 286).padding(16)
     }
@@ -114,7 +114,7 @@ private enum RowStyle {
     ]
     static let provisional = regular.merging([.foregroundColor: NSColor.secondaryLabelColor]) { _, new in new }
     static func body(_ text: String, preview: Bool) -> NSAttributedString {
-        NSAttributedString(string: text.isEmpty ? "未認識" : text,
+        NSAttributedString(string: text.isEmpty ? L("未認識") : text,
                            attributes: preview || text.isEmpty ? provisional : regular)
     }
     static func field() -> NSTextField {
@@ -146,6 +146,7 @@ private final class TranscriptCell: NSTableCellView {
     private var active = false
     private var busy = false
     private var hasMedia = false
+    private var language: AppLanguage?
     private var line: Line?
     private weak var host: TranscriptPanel?
 
@@ -167,8 +168,6 @@ private final class TranscriptCell: NSTableCellView {
         play.action = #selector(playHere)
         copyButton.action = #selector(copyLine)
         pencil.action = #selector(editLine)
-        setSymbol(copyButton, "doc.on.doc", "発話をコピー")
-        setSymbol(pencil, "pencil", "編集")
         source.font = .systemFont(ofSize: 12)
         source.lineBreakMode = .byTruncatingMiddle
         source.textColor = .secondaryLabelColor
@@ -192,28 +191,33 @@ private final class TranscriptCell: NSTableCellView {
         busy = studio.busy
         hasMedia = panel.media.contains(row.session)
         active = panel.active.contains(row.id)
-        if line?.text != row.text || line?.preview != row.preview {
+        if language != studio.interfaceLanguage {
+            setSymbol(copyButton, "doc.on.doc", L("発話をコピー"))
+            setSymbol(pencil, "pencil", L("編集"))
+        }
+        if line?.text != row.text || line?.preview != row.preview || language != studio.interfaceLanguage {
+            language = studio.interfaceLanguage
             bodyField.attributedStringValue = RowStyle.body(row.text, preview: row.preview)
         }
         line = row
         play.isHidden = !hasMedia || busy
         if hasMedia {
-            setSymbol(play, active ? "speaker.wave.2.fill" : "play.fill", "ここから再生")
+            setSymbol(play, active ? "speaker.wave.2.fill" : "play.fill", L("ここから再生"))
             play.contentTintColor = active ? .controlAccentColor : .secondaryLabelColor
         }
         let absolute = studio.absolute && row.wallTime != nil
         let stamp = row.time(absolute: absolute)
-        let prefix = absolute ? "時刻" : "経過時間"
+        let prefix = absolute ? L("時刻") : L("経過時間")
         timeButton.image = NSImage(systemSymbolName: absolute ? "clock" : "stopwatch", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 10, weight: .regular))
         timeButton.attributedTitle = NSAttributedString(string: " " + stamp, attributes: [
             .font: timeButton.font!, .foregroundColor: NSColor.secondaryLabelColor
         ])
         timeButton.setAccessibilityLabel(prefix + " " + stamp)
-        timeButton.toolTip = row.wallTime == nil ? "字幕の経過時間" : (absolute ? "経過時間に切り替え" : "時刻に切り替え")
+        timeButton.toolTip = row.wallTime == nil ? L("字幕の経過時間") : (absolute ? L("経過時間に切り替え") : L("時刻に切り替え"))
         warning.isHidden = !row.incomplete
         if row.incomplete {
-            setSymbol(warning, "exclamationmark.triangle.fill", "聞き取れなかった可能性のある区間を確認")
+            setSymbol(warning, "exclamationmark.triangle.fill", L("聞き取れなかった可能性のある区間を確認"))
         }
         let ids = row.identities
         while names.count < ids.count {
@@ -235,11 +239,11 @@ private final class TranscriptCell: NSTableCellView {
             b.attributedTitle = NSAttributedString(string: name, attributes: [
                 .font: RowStyle.label, .foregroundColor: row.preview ? color.withAlphaComponent(0.75) : color
             ])
-            b.toolTip = row.preview ? "認識中" : "話者名を変更"
-            b.setAccessibilityLabel(row.preview ? name + "（認識中）" : name)
+            b.toolTip = row.preview ? L("認識中") : L("話者名を変更")
+            b.setAccessibilityLabel(row.preview ? name + L("（認識中）") : name)
         }
         var labels = [String]()
-        if row.speakers?.isEmpty == true { labels.append("話者不明") }
+        if row.speakers?.isEmpty == true { labels.append(L("話者不明")) }
         if studio.sourceMarkers.contains(row.id) { labels.append(row.track.rawValue) }
         source.stringValue = labels.joined(separator: "  ")
         source.toolTip = source.stringValue
@@ -324,12 +328,12 @@ private final class TranscriptCell: NSTableCellView {
             result.addItem(withTitle: name, action: action, keyEquivalent: "").target = self
         }
         if !play.isHidden {
-            add("ここから再生", #selector(playHere))
-            add("この発話を繰り返す", #selector(loopHere))
+            add(L("ここから再生"), #selector(playHere))
+            add(L("この発話を繰り返す"), #selector(loopHere))
             result.addItem(.separator())
         }
-        add("発話をコピー", #selector(copyLine))
-        if !busy { add("編集…", #selector(editLine)) }
+        add(L("発話をコピー"), #selector(copyLine))
+        if !busy { add(L("編集…"), #selector(editLine)) }
         return result
     }
 }
@@ -600,7 +604,7 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
     private func updateJump() {
         let show = reviewing ? (!followingAudio && targetRect.map { !$0.intersects(scroll.contentView.bounds) } == true) : !tail.enabled
         guard show else { if !jump.isHidden { jump.isHidden = true }; return }
-        let label = reviewing ? "再生位置へ" : "最新へ"
+        let label = reviewing ? L("再生位置へ") : L("最新へ")
         if jump.title != label {
             jump.title = label
             jump.image = NSImage(systemSymbolName: reviewing ? "scope" : "arrow.down", accessibilityDescription: nil)
@@ -655,25 +659,25 @@ struct RecognitionReview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("聞き取りの確認").font(.headline)
+                Text(L("聞き取りの確認")).font(.headline)
                 Spacer()
                 Text(item.row.track.rawValue + "  " + Transcript.clock(item.row.start))
                     .monospacedDigit().foregroundStyle(.secondary)
             }
             Text(item.row.reference == nil
-                ? "認識が途中で途切れました。聞き取れた部分を残しています。"
-                : "途中で聞き取れた言葉の一部を、再認識で確認できませんでした。")
+                ? L("認識が途中で途切れました。聞き取れた部分を残しています。")
+                : L("途中で聞き取れた言葉の一部を、再認識で確認できませんでした。"))
                 .fixedSize(horizontal: false, vertical: true)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("確定した文章").font(.callout).foregroundStyle(.secondary)
-                    Text(item.text.isEmpty ? "未認識" : item.text).textSelection(.enabled)
+                    Text(L("確定した文章")).font(.callout).foregroundStyle(.secondary)
+                    Text(item.text.isEmpty ? L("未認識") : item.text).textSelection(.enabled)
                     if let earlier = item.row.reference {
                         Divider()
                         HStack {
-                            Text("途中結果").font(.callout).foregroundStyle(.secondary)
+                            Text(L("途中結果")).font(.callout).foregroundStyle(.secondary)
                             Spacer()
-                            Button(copied ? "コピーしました" : "途中結果をコピー") {
+                            Button(copied ? L("コピーしました") : L("途中結果をコピー")) {
                                 studio.copy(earlier)
                                 copied = true
                             }.buttonStyle(.link).font(.callout)
@@ -684,7 +688,7 @@ struct RecognitionReview: View {
             }.frame(maxHeight: 260)
             HStack {
                 if !studio.busy && studio.clips.contains(where: { $0.id == item.row.session }) {
-                    Button("ここから再生", systemImage: "play.fill") {
+                    Button(L("ここから再生"), systemImage: "play.fill") {
                         studio.inspecting = nil
                         studio.play(item.row)
                     }
@@ -692,11 +696,11 @@ struct RecognitionReview: View {
                 Spacer()
                 if studio.reviews.count > 1, let current = studio.reviews.firstIndex(where: { $0.id == item.id }) {
                     Text("\(current + 1) / \(studio.reviews.count)").foregroundStyle(.secondary)
-                    Button("次の区間") {
+                    Button(L("次の区間")) {
                         studio.inspecting = studio.reviews[(current + 1) % studio.reviews.count]
                     }
                 }
-                Button("閉じる") { studio.inspecting = nil }.keyboardShortcut(.cancelAction)
+                Button(L("閉じる")) { studio.inspecting = nil }.keyboardShortcut(.cancelAction)
             }
         }.padding(20).frame(width: 480)
     }

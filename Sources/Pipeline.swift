@@ -5,7 +5,7 @@ struct SpeakerID: Hashable, Identifiable {
     let track: Track
     let number: Int
     var id: Self { self }
-    var initialName: String { "話者 \(number)" }
+    var initialName: String { L("話者 %@", String(number)) }
 }
 
 struct SpeakerBook {
@@ -40,7 +40,7 @@ struct Line: Identifiable, Equatable {
     }
     func label(_ book: SpeakerBook) -> String {
         guard let speakers else { return track.rawValue }
-        let names = speakers.isEmpty ? "話者不明" : identities.map(book.name).joined(separator: "＋")
+        let names = speakers.isEmpty ? L("話者不明") : identities.map(book.name).joined(separator: "＋")
         return "\(track.rawValue) · \(names)"
     }
     func time(absolute: Bool) -> String {
@@ -240,7 +240,7 @@ final class Pipeline {
         self.clean = clean
         if let recordingFolder, !tracks.contains(.file) {
             do { recording = try Recording(folder: recordingFolder) }
-            catch { throw Problem("録音先を確認してください。\(error.localizedDescription)") }
+            catch { throw Problem(L("録音先を確認してください。%@", error.localizedDescription)) }
         }
         for track in tracks {
             converters[track] = Resampler()
@@ -275,7 +275,7 @@ final class Pipeline {
         if phrase.track == .file {
             capacity.wait()
         } else if capacity.wait(timeout: .now()) != .success {
-            notify(.failure("認識処理が追いつきませんでした。一部の発話が抜けたため停止しました。入力元を減らしてお試しください。"))
+            notify(.failure(L("認識処理が追いつきませんでした。一部の発話が抜けたため停止しました。入力元を減らしてお試しください。")))
             return
         }
         backlog.withLock { pendingFinals += 1 }
@@ -304,7 +304,7 @@ final class Pipeline {
             do { coveredMS = try model.appendFile(samples) }
             catch {
                 diarizer = nil
-                notify(.warning("話者分離のみ停止しました。\(error.localizedDescription)"))
+                notify(.warning(L("話者分離のみ停止しました。%@", error.localizedDescription)))
             }
             fileDiarizationTime += ProcessInfo.processInfo.systemUptime - began
             drainFile()
@@ -332,7 +332,7 @@ final class Pipeline {
                 do { turns = offline ? try model.fileTurns(for: phrase) : try model.identify(phrase) }
                 catch {
                     diarizer = nil
-                    notify(.warning("話者分離のみ停止しました。\(error.localizedDescription)"))
+                    notify(.warning(L("話者分離のみ停止しました。%@", error.localizedDescription)))
                 }
             }
             // Diarization may have taken long enough for a newer draft or a
@@ -441,7 +441,7 @@ final class Pipeline {
                 let format = file.processingFormat
                 let frames = AVAudioFrameCount(min(65536, max(8192, format.sampleRate)))
                 guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames), file.length > 0
-                else { throw Problem("音声のあるファイルを開いてください。") }
+                else { throw Problem(L("音声のあるファイルを開いてください。")) }
                 var reported = -1.0
                 while !token.requested && file.framePosition < file.length {
                     let more = try autoreleasepool { () throws -> Bool in
@@ -458,7 +458,7 @@ final class Pipeline {
                         reported = fraction
                     }
                 }
-            } catch { notify(.failure("音声ファイルを読み込めません。\(error.localizedDescription)")) }
+            } catch { notify(.failure(L("音声ファイルを読み込めません。%@", error.localizedDescription))) }
         }
     }
 
@@ -496,7 +496,7 @@ final class Pipeline {
             defer { self.recording = nil }
             do {
                 if let url = try recording.finish(duration: duration) { notify(.recorded(url)) }
-                else { notify(.recordingIssue("音声が届かなかったため録音は保存されませんでした。")) }
+                else { notify(.recordingIssue(L("音声が届かなかったため録音は保存されませんでした。"))) }
             } catch { notify(.recordingIssue(recording.failure(error))) }
         }
         // Results reach the main queue before .done, including the last word.

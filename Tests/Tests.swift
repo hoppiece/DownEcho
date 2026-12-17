@@ -18,7 +18,49 @@ struct Tests {
         }
     }
 
+    static func checkLocalization() throws {
+        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Resources")
+        defer { AppLanguage.ja.apply(in: root) }
+        func strings(_ language: String, _ name: String) throws -> [String: String] {
+            let file = root.appendingPathComponent(language + ".lproj/" + name + ".strings")
+            let data = try Data(contentsOf: file)
+            return try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: String] ?? [:]
+        }
+        for name in ["Localizable", "InfoPlist"] {
+            let ja = try strings("ja", name), en = try strings("en", name)
+            let format = try NSRegularExpression(pattern: #"%(\.\d+)?[f@%]"#)
+            func arguments(_ text: String) -> [String] {
+                format.matches(in: text, range: NSRange(text.startIndex..., in: text)).map {
+                    (text as NSString).substring(with: $0.range)
+                }
+            }
+            try require(!ja.isEmpty && ja.keys == en.keys && ja.allSatisfy { key, value in
+                guard let translation = en[key], !translation.isEmpty else { return false }
+                return arguments(value) == arguments(translation)
+            }, "matching Japanese and English strings and placeholders in \(name)")
+        }
+        let row = Line(id: UUID(), track: .mic, start: 0, end: 1, text: "Hello こんにちは",
+                       preview: false, speakers: [1])
+        func reopen(_ content: String) throws -> Line {
+            try Subtitles.parse(content, duration: 1, session: UUID(), origin: 0).rows[0]
+        }
+        AppLanguage.en.apply(in: root)
+        let english = Transcript.render([row], subtitle: true)
+        try require(english.contains("Microphone · Speaker 1") && L("入力レベル %@%%", "30") == "Input level 30%" &&
+                    L(Insertion.stop.rawValue) == "When stopped" && SpeechLanguage.auto.rawValue == "auto",
+                    "English UI formats values and preserves persistent options and decoder keys")
+        AppLanguage.ja.apply(in: root)
+        let restored = try reopen(english)
+        let japanese = Transcript.render([row], subtitle: true)
+        try require(japanese.contains("マイク · 話者 1") && restored.track == .mic && restored.text == row.text,
+                    "English subtitles reopen in Japanese without changing the spoken text")
+        AppLanguage.en.apply(in: root)
+        let old = try reopen(japanese)
+        try require(old.track == .mic && old.text == row.text, "legacy Japanese subtitles reopen in English")
+    }
+
     static func run() throws {
+        if CommandLine.arguments.contains("--unit") { try checkLocalization() }
         let pause = Segmenter.Endpoint.pauseFrames
         try require(pause(.mic, false, 75, 10) == 19 && pause(.system, false, 75, 10) == 24 &&
                     pause(.file, true, 140, 16) == 38 && pause(.file, true, 140, 15) == 24 &&

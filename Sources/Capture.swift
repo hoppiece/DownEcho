@@ -19,13 +19,13 @@ struct Microphone: Identifiable, Equatable {
     static func resolve(_ uid: String, in devices: [Self]) throws -> AudioObjectID? {
         if uid.isEmpty { return nil }
         guard let selected = devices.first(where: { $0.id == uid }) else {
-            throw Problem("選択したマイクが見つかりません。接続するか、入力デバイスを変更してください。")
+            throw Problem(L("選択したマイクが見つかりません。接続するか、入力デバイスを変更してください。"))
         }
         return selected.deviceID
     }
 
     static func select(_ id: AudioObjectID, on node: AVAudioInputNode) throws {
-        guard let unit = node.audioUnit else { throw Problem("マイクを設定できません。") }
+        guard let unit = node.audioUnit else { throw Problem(L("マイクを設定できません。")) }
         var requested = id
         var size = UInt32(MemoryLayout<AudioObjectID>.size)
         let property = kAudioOutputUnitProperty_CurrentDevice
@@ -33,7 +33,7 @@ struct Microphone: Identifiable, Equatable {
         var actual = AudioObjectID(kAudioObjectUnknown)
         guard status == noErr,
               AudioUnitGetProperty(unit, property, kAudioUnitScope_Global, 0, &actual, &size) == noErr,
-              actual == id else { throw Problem("選択したマイクを使用できません。入力デバイスを確認してください。") }
+              actual == id else { throw Problem(L("選択したマイクを使用できません。入力デバイスを確認してください。")) }
     }
 }
 
@@ -105,9 +105,9 @@ struct PlaybackApp: Identifiable, Hashable {
 
     static func ids(for track: Track, in apps: [PlaybackApp]) throws -> [AudioObjectID]? {
         if track == .system { return nil }
-        guard case let .app(key, name) = track else { throw Problem("音声ソースが不正です。") }
+        guard case let .app(key, name) = track else { throw Problem(L("音声ソースが不正です。")) }
         guard let app = apps.first(where: { $0.id == key }), !app.processes.isEmpty else {
-            throw Problem("\(name) の音声が見つかりません。音声を再生して一覧を更新してください。")
+            throw Problem(L("%@ の音声が見つかりません。音声を再生して一覧を更新してください。", name))
         }
         return app.processes
     }
@@ -125,9 +125,9 @@ enum Source: String, CaseIterable, Identifiable {
     }
     var title: String {
         switch self {
-        case .mic: return "マイク"
-        case .playback: return "Mac の音声"
-        case .meeting: return "マイク ＋ Mac"
+        case .mic: return L("マイク")
+        case .playback: return L("Mac の音声")
+        case .meeting: return L("マイク ＋ Mac")
         }
     }
     var icon: String {
@@ -184,7 +184,7 @@ final class Resampler {
             scratch = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity)
         }
         guard let converter, let out = scratch
-        else { throw Problem("音声を 16 kHz に変換できません") }
+        else { throw Problem(L("音声を 16 kHz に変換できません")) }
         out.frameLength = 0
         var supplied = false
         var error: NSError?
@@ -198,7 +198,7 @@ final class Resampler {
             return nil
         }
         if let error { throw error }
-        guard result != .error, let data = out.floatChannelData else { throw Problem("音声形式を確認してください") }
+        guard result != .error, let data = out.floatChannelData else { throw Problem(L("音声形式を確認してください")) }
         return Array(UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)))
     }
 }
@@ -228,7 +228,7 @@ final class Inputs {
                 if let deviceID { try Microphone.select(deviceID, on: node) }
                 let format = node.outputFormat(forBus: 0)
                 guard format.channelCount > 0, format.sampleRate > 0 else {
-                    throw Problem("使用できるマイクがありません。サウンド設定で入力デバイスを確認してください。")
+                    throw Problem(L("使用できるマイクがありません。サウンド設定で入力デバイスを確認してください。"))
                 }
                 node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
                     if let copy = ownedBuffer(buffer.audioBufferList, format: buffer.format) {
@@ -271,7 +271,7 @@ private final class SystemTap {
 
     private func require(_ status: OSStatus, _ operation: String) throws {
         guard status == noErr else {
-            throw Problem("\(operation)に失敗しました（\(status)）。システム設定の「プライバシーとセキュリティ」でシステムオーディオ録音を許可し、アプリを開き直してください。")
+            throw Problem(L("%@に失敗しました（%@）。システム設定の「プライバシーとセキュリティ」でシステムオーディオ録音を許可し、アプリを開き直してください。", operation, String(status)))
         }
     }
 
@@ -282,22 +282,22 @@ private final class SystemTap {
         } else if track == .system {
             description = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
         } else {
-            throw Problem("選択したアプリの再生音を取得できません。")
+            throw Problem(L("選択したアプリの再生音を取得できません。"))
         }
         description.uuid = UUID()
         description.name = "DownEcho • \(track.rawValue)"
         description.isPrivate = true
         description.muteBehavior = .unmuted
-        try require(AudioHardwareCreateProcessTap(description, &tap), "Mac の音声入力")
+        try require(AudioHardwareCreateProcessTap(description, &tap), L("Mac の音声入力"))
         var address = AudioObjectPropertyAddress(mSelector: kAudioTapPropertyFormat,
                                                  mScope: kAudioObjectPropertyScopeGlobal,
                                                  mElement: kAudioObjectPropertyElementMain)
         var asbd = AudioStreamBasicDescription()
         var size = UInt32(MemoryLayout.size(ofValue: asbd))
-        try require(AudioObjectGetPropertyData(tap, &address, 0, nil, &size, &asbd), "音声形式の取得")
+        try require(AudioObjectGetPropertyData(tap, &address, 0, nil, &size, &asbd), L("音声形式の取得"))
         guard asbd.mFormatID == kAudioFormatLinearPCM, asbd.mSampleRate > 0,
               let format = AVAudioFormat(streamDescription: &asbd)
-        else { throw Problem("Mac の出力デバイスの音声形式を確認してください。") }
+        else { throw Problem(L("Mac の出力デバイスの音声形式を確認してください。")) }
         let config: [String: Any] = [
             kAudioAggregateDeviceNameKey: "DownEcho",
             kAudioAggregateDeviceUIDKey: UUID().uuidString,
@@ -308,14 +308,14 @@ private final class SystemTap {
                 kAudioSubTapDriftCompensationKey: true
             ] as [String: Any]]
         ]
-        try require(AudioHardwareCreateAggregateDevice(config as CFDictionary, &aggregate), "録音デバイスの準備")
+        try require(AudioHardwareCreateAggregateDevice(config as CFDictionary, &aggregate), L("録音デバイスの準備"))
         let status = AudioDeviceCreateIOProcIDWithBlock(&proc, aggregate, io) { _, input, _, _, _ in
             if let copy = ownedBuffer(input, format: format) {
                 sink(track, copy, ProcessInfo.processInfo.systemUptime)
             }
         }
-        try require(status, "再生音の取り込み")
-        try require(AudioDeviceStart(aggregate, proc), "Mac の音声入力の開始")
+        try require(status, L("再生音の取り込み"))
+        try require(AudioDeviceStart(aggregate, proc), L("Mac の音声入力の開始"))
     }
 
     func stop() {

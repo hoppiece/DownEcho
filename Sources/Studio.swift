@@ -7,11 +7,11 @@ enum Phase {
     case idle, starting, live, reading, finishing
     var title: String {
         switch self {
-        case .idle: return "待機中"
-        case .starting: return "準備中"
-        case .live: return "文字起こし中"
-        case .reading: return "読み込み中"
-        case .finishing: return "処理中"
+        case .idle: return L("待機中")
+        case .starting: return L("準備中")
+        case .live: return L("文字起こし中")
+        case .reading: return L("読み込み中")
+        case .finishing: return L("処理中")
         }
     }
 }
@@ -45,6 +45,13 @@ final class SessionStatistics: ObservableObject {
 }
 
 final class Studio: ObservableObject {
+    @Published var interfaceLanguage = AppLanguage.preference {
+        didSet {
+            interfaceLanguage.apply()
+            UserDefaults.standard.set(interfaceLanguage.rawValue, forKey: "interfaceLanguage")
+            changes.record(from: nil)
+        }
+    }
     @Published var source: Source = .mic
     @Published var microphone = UserDefaults.standard.string(forKey: "microphoneUID") ?? "" {
         didSet { UserDefaults.standard.set(microphone, forKey: "microphoneUID") }
@@ -82,9 +89,9 @@ final class Studio: ObservableObject {
     func chooseFolder() {
         guard !busy else { return }
         let panel = NSOpenPanel()
-        panel.title = "録音の保存先"
-        panel.prompt = "選択"
-        panel.message = "録音を開始すると、新しい WAV ファイルに書き込みます。"
+        panel.title = L("録音の保存先")
+        panel.prompt = L("選択")
+        panel.message = L("録音を開始すると、新しい WAV ファイルに書き込みます。")
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
@@ -106,9 +113,9 @@ final class Studio: ObservableObject {
     @Published var applications = [PlaybackApp]()
     var tracks: [Track] { wantsInsertion || source == .mic ? [.mic] : outputs + (source == .meeting ? [.mic] : []) }
     var outputName: String {
-        if outputs.isEmpty { return "再生元を選択" }
-        if outputs == [.system] { return "すべてのアプリ" }
-        return outputs.map(\.rawValue).joined(separator: "、")
+        if outputs.isEmpty { return L("再生元を選択") }
+        if outputs == [.system] { return L("すべてのアプリ") }
+        return outputs.map(\.rawValue).joined(separator: L("、"))
     }
     private var discovery: UUID?
     func refreshApps() {
@@ -120,7 +127,7 @@ final class Studio: ObservableObject {
                 guard let self, self.discovery == ticket, !self.busy else { return }
                 switch result {
                 case let .success(apps): self.applications = apps
-                case let .failure(error): self.error = "再生元を取得できません。\(error.localizedDescription)"
+                case let .failure(error): self.error = L("再生元を取得できません。%@", error.localizedDescription)
                 }
             }
         }
@@ -300,7 +307,7 @@ final class Studio: ObservableObject {
         guard canToggle else { return }
         if busy { stop(); return }
         guard canStart else { return }
-        guard source == .mic || !outputs.isEmpty else { error = "再生元を選択してください。"; return }
+        guard source == .mic || !outputs.isEmpty else { error = L("再生元を選択してください。"); return }
         begin(file: nil)
     }
 
@@ -324,7 +331,7 @@ final class Studio: ObservableObject {
         } else if !busy && canStart {
             startDictation()
         } else if busy {
-            hud.show("文字起こし中は音声入力できません", temporary: true)
+            hud.show(L("文字起こし中は音声入力できません"), temporary: true)
         }
     }
 
@@ -333,7 +340,7 @@ final class Studio: ObservableObject {
             let field = try DictationTarget()
             target = field
             wantsInsertion = true
-            hud.show("\(field.name)　マイクを準備中")
+            hud.show(L("%@　マイクを準備中", field.name))
             begin(file: nil)
         } catch {
             failedToStart(error.localizedDescription)
@@ -349,7 +356,7 @@ final class Studio: ObservableObject {
         pasteQueue.cancel()
         pendingPastes = 0
         target = nil
-        error = "入力先を確認できないため音声入力を停止しました。"
+        error = L("入力先を確認できないため音声入力を停止しました。")
         hud.hide()
         if processed { finish() }
         else if phase == .starting {
@@ -379,7 +386,7 @@ final class Studio: ObservableObject {
     func openFile() {
         guard !busy else { return }
         let panel = NSOpenPanel()
-        panel.title = "音声と字幕を開く"
+        panel.title = L("音声と字幕を開く")
         panel.allowedContentTypes = [.wav, .aiff, .mp3, .mpeg4Audio, .audio, UTType(filenameExtension: "srt") ?? .plainText]
         panel.allowsMultipleSelection = true
         if panel.runModal() == .OK { _ = openFiles(panel.urls) }
@@ -392,7 +399,7 @@ final class Studio: ObservableObject {
         let subtitles = urls.filter { $0.pathExtension.lowercased() == "srt" }
         let audio = urls.filter { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .audio) == true }
         guard audio.count <= 1, subtitles.count <= 1, subtitles.count + audio.count == urls.count else {
-            error = "音声ファイルと字幕（.srt）はそれぞれ1つまで選べます。"
+            error = L("音声ファイルと字幕（.srt）はそれぞれ1つまで選べます。")
             return false
         }
         if let sub = subtitles.first {
@@ -402,7 +409,7 @@ final class Studio: ObservableObject {
             }.filter { FileManager.default.fileExists(atPath: $0.path) }
             if matches.count == 1 { return restore(audio: matches[0], srt: sub) }
             let panel = NSOpenPanel()
-            panel.title = "「\(sub.lastPathComponent)」に合わせる音声"
+            panel.title = L("「%@」に合わせる音声", sub.lastPathComponent)
             panel.directoryURL = sub.deletingLastPathComponent()
             panel.allowedContentTypes = [.audio]
             guard panel.runModal() == .OK, let file = panel.url else { return false }
@@ -412,11 +419,11 @@ final class Studio: ObservableObject {
         let sub = file.deletingPathExtension().appendingPathExtension("srt")
         if FileManager.default.fileExists(atPath: sub.path) {
             let alert = NSAlert()
-            alert.messageText = "保存した字幕を使いますか？"
+            alert.messageText = L("保存した字幕を使いますか？")
             alert.informativeText = sub.lastPathComponent
-            alert.addButton(withTitle: "字幕を使う")
-            alert.addButton(withTitle: "再認識")
-            alert.addButton(withTitle: "キャンセル").keyEquivalent = "\u{1b}"
+            alert.addButton(withTitle: L("字幕を使う"))
+            alert.addButton(withTitle: L("再認識"))
+            alert.addButton(withTitle: L("キャンセル")).keyEquivalent = "\u{1b}"
             switch alert.runModal() {
             case .alertFirstButtonReturn: return restore(audio: file, srt: sub)
             case .alertSecondButtonReturn: break
@@ -456,14 +463,14 @@ final class Studio: ObservableObject {
                     self.statistics.elapsed = origin + duration
                     self.statistics.speed = Performance()
                     self.indexLines()
-                    self.flash("字幕を読み込みました")
+                    self.flash(L("字幕を読み込みました"))
                 }
             } catch {
                 let message = error.localizedDescription
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.marker == session else { return }
                     self.phase = .idle
-                    self.error = "字幕を開けません。\(message)"
+                    self.error = L("字幕を開けません。%@", message)
                 }
             }
         }
@@ -498,7 +505,7 @@ final class Studio: ObservableObject {
                 DispatchQueue.main.async {
                     guard let self, self.marker == ticket else { return }
                     if granted { self.prepare(file: nil) }
-                    else { self.failedToStart("システム設定の「プライバシーとセキュリティ」→「マイク」で DownEcho を許可してください。") }
+                    else { self.failedToStart(L("システム設定の「プライバシーとセキュリティ」→「マイク」で DownEcho を許可してください。")) }
                 }
             }
         } else { prepare(file: file) }
@@ -567,8 +574,8 @@ final class Studio: ObservableObject {
                     run?.receive(track, buffer: buffer, uptime: time)
                 }, interrupted: { [weak self] in
                     guard let self, self.phase == .live else { return }
-                    self.error = "入力デバイスが変更されたため停止しました。もう一度開始してください。"
-                    self.hud.show("入力デバイスの変更で文字起こしを停止しました", temporary: true)
+                    self.error = L("入力デバイスが変更されたため停止しました。もう一度開始してください。")
+                    self.hud.show(L("入力デバイスの変更で文字起こしを停止しました"), temporary: true)
                     self.stop()
                 })
             } catch {
@@ -581,7 +588,7 @@ final class Studio: ObservableObject {
                 self?.tick()
             }
         }
-        activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated], reason: "音声の文字起こし")
+        activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated], reason: L("音声の文字起こし"))
     }
 
     private func tick() {
@@ -610,7 +617,7 @@ final class Studio: ObservableObject {
             wantsInsertion = false
             phase = .idle
         } else if phase == .live {
-            hud.show(recording ? "ウインドウを閉じたため録音を停止しました" : "文字起こしを停止しました", temporary: true)
+            hud.show(recording ? L("ウインドウを閉じたため録音を停止しました") : L("文字起こしを停止しました"), temporary: true)
             stop()
         }
     }
@@ -630,7 +637,7 @@ final class Studio: ObservableObject {
         requestedStop = true
         if phase == .live { tick() }
         phase = .finishing
-        if wantsInsertion && !insertionFailed { hud.show("処理中…") }
+        if wantsInsertion && !insertionFailed { hud.show(L("処理中…")) }
         timer?.invalidate()
         timer = nil
         inputs.stop()
@@ -685,17 +692,17 @@ final class Studio: ObservableObject {
             statistics.elapsed = offset + seconds
         case let .failure(message):
             error = message
-            if phase == .live && !wantsInsertion { hud.show("文字起こしを停止しました", temporary: true) }
+            if phase == .live && !wantsInsertion { hud.show(L("文字起こしを停止しました"), temporary: true) }
             stop()
         case let .recorded(url):
             mediaURL = url
         case let .recordingIssue(message):
             recording = false
             error = message
-            hud.show("録音を保存できません。DownEcho を確認してください", temporary: true)
+            hud.show(L("録音を保存できません。DownEcho を確認してください"), temporary: true)
         case let .incomplete(track, position):
             if wantsInsertion && diagnostic == nil {
-                diagnostic = "\(track.rawValue) \(Transcript.clock(position)) の一部が抜けている可能性があります。"
+                diagnostic = L("%@ %@ の一部が抜けている可能性があります。", track.rawValue, Transcript.clock(position))
             }
         case let .warning(message):
             diagnostic = message
@@ -727,19 +734,19 @@ final class Studio: ObservableObject {
         let hasNewText = wantsInsertion ? !dictation.text.isEmpty : lines.dropFirst(firstNew).contains { !$0.text.isEmpty }
         if error == nil { error = diagnostic }
         if error == nil {
-            if wasFile && requestedStop { flash("読み込みを中断") }
+            if wasFile && requestedStop { flash(L("読み込みを中断")) }
             else if !hasNewText && !showReviews {
-                if noSystemSignal { error = "Mac の音声を検出できません。再生状態とシステムオーディオ録音の許可を確認してください。" }
-                else { flash("発話なし") }
+                if noSystemSignal { error = L("Mac の音声を検出できません。再生状態とシステムオーディオ録音の許可を確認してください。") }
+                else { flash(L("発話なし")) }
             }
         }
         if wantsInsertion {
             if hasNewText { recentDictation = dictation.text }
             if let error {
-                let recovery = hasNewText ? "\nメニューから「直前の音声入力をコピー」を選べます。" : ""
+                let recovery = hasNewText ? L("\nメニューから「直前の音声入力をコピー」を選べます。") : ""
                 hud.show(error + recovery, temporary: true)
             }
-            else if !hasNewText { hud.show("発話なし", temporary: true) }
+            else if !hasNewText { hud.show(L("発話なし"), temporary: true) }
             else { hud.hide() }
         }
         target = nil
@@ -780,7 +787,7 @@ final class Studio: ObservableObject {
         guard !body.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(body, forType: .string)
-        flash("コピーしました")
+        flash(L("コピーしました"))
     }
 
     func saveDocument() { save(subtitle: singleClip, clip: singleClip ? clips.first : nil) }
@@ -799,10 +806,10 @@ final class Studio: ObservableObject {
             // The panel only approved replacement of its own exact URL.
             if url != chosen && FileManager.default.fileExists(atPath: url.path) {
                 let alert = NSAlert()
-                alert.messageText = "「\(url.lastPathComponent)」はすでにあります。置き換えますか？"
+                alert.messageText = L("「%@」はすでにあります。置き換えますか？", url.lastPathComponent)
                 alert.informativeText = url.deletingLastPathComponent().path
-                alert.addButton(withTitle: "キャンセル")
-                alert.addButton(withTitle: "置き換える")
+                alert.addButton(withTitle: L("キャンセル"))
+                alert.addButton(withTitle: L("置き換える"))
                 guard alert.runModal() == .alertSecondButtonReturn else { return }
             }
             do {
@@ -817,7 +824,7 @@ final class Studio: ObservableObject {
                     if let clip { unsavedSessions.remove(clip.id) }
                     else { unsavedSessions.removeAll() }
                 }
-                flash("保存しました")
+                flash(L("保存しました"))
             } catch { self.error = error.localizedDescription }
         }
     }
