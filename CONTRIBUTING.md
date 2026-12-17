@@ -1,0 +1,43 @@
+# Contributing to DownEcho
+
+Use an Apple silicon Mac with macOS 15 or later and Xcode Command Line Tools.
+Run `./build.sh unit` for every change. It checks the application and tests
+timeline mapping, speaker assignment, draft replacement, recording, shortcuts
+and subtitle handling without downloading model weights.
+
+Run `./build.sh test` for changes to capture, segmentation, recognition or
+diarization. It uses the macOS Kyoko and Daniel voices to create temporary
+test clips. Install these voices in System Settings if needed.
+
+- `./build.sh test .build --overlap` simulates simultaneous speech at real speed.
+- `./build.sh test .build --compare` feeds the same continuous mix to both
+  Nemotron presets. It counts 50 ms frames with both source waveforms above
+  −40 dBFS RMS, frames with simultaneous speaker predictions at their midpoint,
+  and the intersection. This is a diagnostic for overlap detection. The energy
+  proxy has no human annotations and cannot measure speaker identity or DER.
+- `./build.sh test .build --long` exercises an extended playback session.
+- `./build.sh test .build --pasteboard` also checks a private pasteboard.
+
+Use synthetic inputs in tests and bug reports. Omit recordings, transcripts,
+speaker names, screenshots of conversations, local paths and device IDs.
+Describe the macOS version, input type, language mode, expected behavior and
+observed result. A count of speaker changes alone cannot establish accuracy.
+
+## Code layout
+
+- `Capture.swift` handles Core Audio and microphone input. `Recording.swift`
+  maintains the recording timeline.
+- `Pipeline.swift` serializes feature extraction and inference on separate
+  queues. Deliver events on the main queue. Keep model sessions on their
+  owning queue and release them before Metal shuts down.
+- `Engine.swift` segments and decodes audio. `Speakers.swift` maps speaker
+  intervals to character boundaries. Preserve the complete ASR string.
+- `Studio.swift` controls sessions. `Dictation.swift` manages shortcuts and
+  paste operations. `Subtitles.swift` and `Replay.swift` handle replay.
+- `DownEcho.swift`, `Controls.swift` and `Design.swift` contain the SwiftUI
+  and AppKit views.
+
+When updating a dependency, verify its origin, revision and SHA-256,
+review its license, update `Dependencies.lock` and `Resources/Licenses/`,
+and run the full test suite. Never commit downloaded weights or frameworks.
+Keep the tuning notes in sync with changes to thresholds and presets.

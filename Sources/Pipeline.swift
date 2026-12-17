@@ -1,0 +1,482 @@
+import AVFoundation
+
+struct SpeakerID: Hashable, Identifiable {
+    let session: UUID
+    let track: Track
+    let number: Int
+    var id: Self { self }
+    var initialName: String { "話者 \(number)" }
+}
+
+struct SpeakerBook {
+    private var names = [SpeakerID: String]()
+    private var colors = [SpeakerID: Int]()
+    func name(_ id: SpeakerID) -> String { names[id] ?? id.initialName }
+    func color(_ id: SpeakerID) -> Int { colors[id] ?? (id.number - 1) }
+    mutating func register(_ line: Line) {
+        for id in line.identities where colors[id] == nil { colors[id] = colors.count % 8 }
+    }
+    mutating func rename(_ id: SpeakerID, to text: String) {
+        let trimmed = text.components(separatedBy: .newlines).joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        names[id] = trimmed.isEmpty ? nil : String(trimmed.prefix(40))
+    }
+}
+
+struct Line: Identifiable, Equatable {
+    var id: UUID
+    let track: Track
+    let start: Double
+    let end: Double
+    var text: String
+    var preview: Bool
+    var speakers: [Int]? = nil
+    var session = UUID()
+    var wallTime: Date? = nil
+    var incomplete = false
+    var reference: String? = nil
+    var identities: [SpeakerID] {
+        (speakers ?? []).map { SpeakerID(session: session, track: track, number: $0) }
+    }
+    func label(_ book: SpeakerBook) -> String {
+        guard let speakers else { return track.rawValue }
+        let names = speakers.isEmpty ? "話者不明" : identities.map(book.name).joined(separator: "＋")
+        return "\(track.rawValue) · \(names)"
+    }
+    func time(absolute: Bool) -> String {
+        if absolute, let wallTime {
+            let parts = Calendar.current.dateComponents([.hour, .minute, .second], from: wallTime)
+            return String(format: "%02d:%02d:%02d", parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0)
+        }
+        return Transcript.clock(start)
+    }
+}
+
+// A provisional phrase may grow from one to many rows and later shrink.
+// Match by phrase plus ordinal so simultaneous tracks never erase each other.
+struct DraftRows {
+    private var ids = [UUID: [UUID]]()
+    mutating func replace(_ incoming: [Line], in document: inout [Line]) -> [Line] {
+        guard let first = incoming.first else { return [] }
+        let previous = ids.removeValue(forKey: first.id) ?? []
+        for id in previous.reversed() {
+            if let index = document.lastIndex(where: { $0.id == id && $0.preview }) {
+                document.remove(at: index)
+            }
+        }
+        var rows = incoming
+        for i in rows.indices {
+            if i < previous.count { rows[i].id = previous[i] }
+            let row = rows[i]
+            guard !row.text.isEmpty || row.incomplete else { continue }
+            let index = document.lastIndex { $0.start <= row.start }.map { $0 + 1 } ?? 0
+            document.insert(row, at: index)
+        }
+        if first.preview { ids[first.id] = rows.map(\.id) }
+        return rows
+    }
+}
+
+struct Throughput {
+    let audio: Double
+    let duration: Double
+    let characters: Int
+    var draftDuration: Double = 0
+    var factor: Double { audio / duration }
+    var charactersPerSecond: Double { Double(characters) / duration }
+}
+
+struct Performance {
+    private var recent = [Throughput]()
+    mutating func add(_ sample: Throughput) {
+        guard sample.duration > 0, sample.audio > 0 else { return }
+        recent.append(sample)
+        if recent.count > 5 { recent.removeFirst() }
+    }
+    var total: Throughput? {
+        guard !recent.isEmpty else { return nil }
+        return Throughput(audio: recent.reduce(0) { $0 + $1.audio },
+                          duration: recent.reduce(0) { $0 + $1.duration },
+                          characters: recent.reduce(0) { $0 + $1.characters },
+                          draftDuration: recent.reduce(0) { $0 + $1.draftDuration })
+    }
+    static func memory() -> (footprint: UInt64, resident: UInt64)? {
+        var info = task_vm_info_data_t()
+        var size = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / MemoryLayout<integer_t>.size)
+        let capacity = Int(size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: capacity) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &size)
+            }
+        }
+        guard result == KERN_SUCCESS else { return nil }
+        return (info.phys_footprint, info.resident_size)
+    }
+}
+
+enum Event {
+    case level(Track, Double, Bool)
+    case lines([Line])
+    case performance(Throughput)
+    case progress(Double, Double)
+    case failure(String)
+    case warning(String)
+    case recorded(URL)
+    case recordingIssue(String)
+    case incomplete(Track, Double)
+    case done
+}
+
+final class StopToken {
+    private let lock = NSLock()
+    private var stopped = false
+    var requested: Bool { lock.withLock { stopped } }
+    func request() { lock.withLock { stopped = true } }
+}
+
+// The signal queue owns all converter/VAD state. Inference is serialized on
+// another queue so that a slow decode cannot block an input callback.
+final class Pipeline {
+    private let signal = DispatchQueue(label: "local.downecho.vad", qos: .userInitiated)
+    private let inference = DispatchQueue(label: "local.downecho.decode", qos: .userInitiated)
+    private let capacity: DispatchSemaphore
+    private let backlog = NSLock()
+    private var pendingFinals = 0
+    // Coalesce work by source. A simultaneous mic and system update can
+    // both appear, without enqueuing increasingly stale copies of either.
+    private var drafts = [Track: Phrase]()
+    private var draftCost = [Track: Double]() // inference queue
+    private var reviews = [UUID: PhraseReview]() // inference queue, one entry per active phrase
+    private var segments: [Track: Segmenter] = [:]
+    private var converters: [Track: Resampler] = [:]
+    private var lastMeter: [Track: Double] = [:]
+    private var lastEnd: [Track: Double] = [:]
+    private var lastBuffer: [Track: Double] = [:]
+    private var closed = false
+    private var recording: Recording?
+    private let token = StopToken()
+    private let decoder: Decoder
+    private let clean: Bool
+    private var diarizer: Nemotron?
+    private let offline: Bool
+    // Inference queue only. Keep phrases only until their audio is covered
+    // by the offline model's processed_ms, including the final partial chunk.
+    private var filePhrases = [Phrase]()
+    private var coveredMS: Int64 = 0
+    private var fileDiarizationTime = 0.0
+    private let language: SpeechLanguage
+    private let callback: (Event) -> Void
+    private var zero: Double = 0
+
+    init(directory: URL, decoder: Decoder, clean: Bool, tracks: [Track], diarize: Bool = true, language: SpeechLanguage = .auto,
+         recordingFolder: URL? = nil, callback: @escaping (Event) -> Void) throws {
+        capacity = DispatchSemaphore(value: max(6, tracks.count * 3))
+        self.language = language
+        offline = diarize && tracks == [.file]
+        if diarize { diarizer = try Nemotron(directory: directory) }
+        self.callback = callback
+        self.decoder = decoder
+        self.clean = clean
+        if let recordingFolder, !tracks.contains(.file) {
+            do { recording = try Recording(folder: recordingFolder) }
+            catch { throw Problem("録音先を確認してください。\(error.localizedDescription)") }
+        }
+        for track in tracks {
+            converters[track] = Resampler()
+            segments[track] = try Segmenter(directory: directory, track: track, previews: track != .file,
+                                             joinShort: language == .auto && track != .mic) {
+                [weak self] phrase in self?.recognize(phrase)
+            }
+        }
+    }
+
+    private func notify(_ event: Event) {
+        DispatchQueue.main.async { [callback] in callback(event) }
+    }
+
+    private func recognize(_ phrase: Phrase) {
+        if phrase.preview {
+            let schedule = backlog.withLock {
+                drafts.updateValue(phrase, forKey: phrase.track) == nil
+            }
+            if schedule {
+                let track = phrase.track
+                inference.async { [self] in
+                    let next: Phrase? = backlog.withLock {
+                        let latest = drafts.removeValue(forKey: track)
+                        return pendingFinals == 0 ? latest : nil
+                    }
+                    if let next { process(next) }
+                }
+            }
+            return
+        }
+        if phrase.track == .file {
+            capacity.wait()
+        } else if capacity.wait(timeout: .now()) != .success {
+            notify(.failure("認識処理が追いつきませんでした。一部の発話が抜けたため停止しました。入力元を減らしてお試しください。"))
+            return
+        }
+        backlog.withLock { pendingFinals += 1 }
+        inference.async { [self] in
+            defer {
+                backlog.withLock { pendingFinals -= 1 }
+                capacity.signal()
+            }
+            if offline {
+                filePhrases.append(phrase)
+                drainFile()
+            } else {
+                process(phrase)
+            }
+        }
+    }
+
+    private func submitFileAudio(_ samples: [Float]) {
+        guard offline, !samples.isEmpty, !token.requested else { return }
+        // Backpressure applies to audio too, even during long silences.
+        capacity.wait()
+        inference.async { [self] in
+            defer { capacity.signal() }
+            guard !token.requested, let model = diarizer else { return }
+            let began = ProcessInfo.processInfo.systemUptime
+            do { coveredMS = try model.appendFile(samples) }
+            catch {
+                diarizer = nil
+                notify(.warning("話者分離のみ停止しました。\(error.localizedDescription)"))
+            }
+            fileDiarizationTime += ProcessInfo.processInfo.systemUptime - began
+            drainFile()
+        }
+    }
+
+    private func drainFile(finished: Bool = false) {
+        while let phrase = filePhrases.first {
+            if token.requested { filePhrases.removeAll(); return }
+            guard finished || diarizer == nil || Int64(ceil(phrase.end * 1000)) <= coveredMS else { return }
+            filePhrases.removeFirst()
+            process(phrase)
+        }
+    }
+
+    private func process(_ phrase: Phrase) {
+        if token.requested && (phrase.preview || phrase.track == .file) { return }
+        do {
+            let began = ProcessInfo.processInfo.systemUptime
+            defer {
+                if phrase.preview { draftCost[phrase.track, default: 0] += ProcessInfo.processInfo.systemUptime - began }
+            }
+            var turns: [Turn]?
+            if let model = diarizer {
+                do { turns = offline ? try model.fileTurns(for: phrase) : try model.identify(phrase) }
+                catch {
+                    diarizer = nil
+                    notify(.warning("話者分離のみ停止しました。\(error.localizedDescription)"))
+                }
+            }
+            let multiple = Set((turns ?? []).map(\.speaker)).count > 1
+            var review = reviews.removeValue(forKey: phrase.id) ?? PhraseReview()
+            defer { if phrase.preview { reviews[phrase.id] = review } }
+            guard let result = try decoder.recognize(phrase, clean: clean, language: language,
+                                                     timing: multiple, review: &review) else { return }
+            if result.incomplete {
+                if phrase.preview { return }
+                notify(.incomplete(phrase.track, phrase.start))
+            }
+            if phrase.preview && (result.text.isEmpty || token.requested) { return }
+            var rows: [Line]
+            if let turns, !phrase.preview || !turns.isEmpty {
+                rows = SpeakerAlignment.split(phrase: phrase, text: result.text, words: result.words, turns: turns)
+                SpeakerAlignment.previewLabels(&rows, turns: turns, phrase: phrase)
+            } else {
+                rows = [Line(id: phrase.id, track: phrase.track, start: phrase.start, end: phrase.end,
+                             text: result.text, preview: phrase.preview)]
+            }
+            let reference = review.reference(for: result, samples: phrase.samples.count)
+            for i in rows.indices {
+                rows[i].preview = phrase.preview
+                rows[i].incomplete = result.incomplete
+                rows[i].reference = reference
+            }
+            notify(.lines(rows))
+            if !phrase.preview {
+                notify(.performance(Throughput(audio: phrase.end - phrase.start,
+                         duration: ProcessInfo.processInfo.systemUptime - began + fileDiarizationTime, characters: result.text.count,
+                         draftDuration: draftCost.removeValue(forKey: phrase.track) ?? 0)))
+                fileDiarizationTime = 0
+            }
+        } catch {
+            if !phrase.preview { notify(.failure(error.localizedDescription)) }
+        }
+    }
+
+    func startClock() { zero = ProcessInfo.processInfo.systemUptime }
+
+    func receive(_ track: Track, buffer: AVAudioPCMBuffer, uptime: Double) {
+        signal.async { [self] in
+            guard !closed else { return }
+            let duration = Double(buffer.frameLength) / buffer.format.sampleRate
+            let position = max(0, uptime - zero - duration)
+            lastBuffer[track] = uptime
+            do { try feed(track, buffer: buffer, at: position) }
+            catch { notify(.failure(error.localizedDescription)) }
+        }
+    }
+
+    // Some audio devices suspend the callback entirely when playback pauses.
+    // No zero frames will then arrive to close the current VAD segment.
+    func checkForPause(at uptime: Double) {
+        signal.async { [self] in
+            guard !closed else { return }
+            for (track, last) in lastBuffer where uptime - last > 0.95 {
+                lastBuffer[track] = nil
+                finishTrack(track)
+                notify(.level(track, 0, false))
+            }
+        }
+    }
+
+    private func feed(_ track: Track, buffer: AVAudioPCMBuffer, at position: Double) throws {
+        guard let converter = converters[track], let segmenter = segments[track] else { return }
+        let samples = try converter.convert(buffer)
+        // Keep contiguous samples on the exact same clock as the VAD.
+        // Reset at discontinuities rather than accumulating callback jitter.
+        let previous = lastEnd[track] ?? position
+        let start = position - previous > 0.45 ? position : previous
+        if !samples.isEmpty {
+            lastEnd[track] = start + Double(samples.count) / 16000
+            record(samples, at: start)
+        }
+        if track == .file { submitFileAudio(samples) }
+        try segmenter.feed(samples, at: position)
+        if track != .file, position - (lastMeter[track] ?? -1) >= 0.06, !samples.isEmpty {
+            let rms = sqrt(samples.reduce(0.0) { $0 + Double($1 * $1) } / Double(samples.count))
+            let volume = min(1, max(0, (20 * log10(max(0.00001, rms)) + 65) / 60))
+            notify(.level(track, volume, segmenter.speaking))
+            lastMeter[track] = position
+        }
+    }
+
+    private func record(_ samples: [Float], at position: Double) {
+        guard let recording else { return }
+        do { try recording.append(samples, at: position) }
+        catch {
+            self.recording = nil
+            notify(.recordingIssue("録音を停止しました。\(error.localizedDescription)"))
+        }
+    }
+
+    func read(_ url: URL) {
+        signal.async { [self] in
+            defer { flush() }
+            do {
+                let file = try AVAudioFile(forReading: url)
+                let format = file.processingFormat
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192), file.length > 0
+                else { throw Problem("音声のあるファイルを開いてください。") }
+                var reported = -1.0
+                while !token.requested && file.framePosition < file.length {
+                    let position = Double(file.framePosition) / format.sampleRate
+                    try file.read(into: buffer)
+                    if buffer.frameLength == 0 { break }
+                    try feed(.file, buffer: buffer, at: position)
+                    let fraction = Double(file.framePosition) / Double(file.length)
+                    if fraction - reported >= 0.005 || fraction >= 1 {
+                        notify(.progress(fraction, Double(file.framePosition) / format.sampleRate))
+                        reported = fraction
+                    }
+                }
+            } catch { notify(.failure("音声ファイルを読み込めません。\(error.localizedDescription)")) }
+        }
+    }
+
+    func stop() {
+        token.request()
+        let duration = zero > 0 ? ProcessInfo.processInfo.systemUptime - zero : 0
+        signal.async { [self] in flush(duration: duration) }
+    }
+
+    // Only for an aborted start or app termination, after stopping inputs.
+    // Wait in signal → inference order, without requiring a main-queue reply.
+    func discard() {
+        token.request()
+        signal.sync { closed = true }
+        inference.sync { diarizer = nil }
+    }
+
+    private func finishTrack(_ track: Track) {
+        guard let segment = segments[track] else { return }
+        do {
+            let tail = try converters[track]?.drain() ?? []
+            let position = lastEnd.removeValue(forKey: track) ?? 0
+            record(tail, at: position)
+            if track == .file { submitFileAudio(tail) }
+            try segment.feed(tail, at: position)
+            try segment.finish()
+        } catch { notify(.failure(error.localizedDescription)) }
+    }
+
+    private func flush(duration: Double = 0) {
+        guard !closed else { return }
+        closed = true
+        for track in segments.keys { finishTrack(track) }
+        if let recording {
+            defer { self.recording = nil }
+            do {
+                if let url = try recording.finish(duration: duration) { notify(.recorded(url)) }
+                else { notify(.recordingIssue("音声が届かなかったため録音は保存されませんでした。")) }
+            } catch { notify(.recordingIssue("録音を保存できませんでした。\(error.localizedDescription)")) }
+        }
+        // Results reach the main queue before .done, including the last word.
+        inference.async { [self] in
+            if !offline || !token.requested {
+                let began = ProcessInfo.processInfo.systemUptime
+                do { try diarizer?.finish() }
+                catch { diarizer = nil; notify(.warning(error.localizedDescription)) }
+                if offline { fileDiarizationTime += ProcessInfo.processInfo.systemUptime - began }
+            }
+            if offline { drainFile(finished: true) }
+            diarizer = nil
+            notify(.done)
+        }
+    }
+}
+
+enum Transcript {
+    static func clock(_ seconds: Double) -> String {
+        let n = max(0, Int(seconds))
+        return String(format: "%02d:%02d:%02d", n / 3600, (n / 60) % 60, n % 60)
+    }
+
+    static func timestamp(_ seconds: Double) -> String {
+        let ms = Int((seconds * 1000).rounded())
+        return clock(Double(ms / 1000)) + String(format: ",%03d", ms % 1000)
+    }
+
+    static func join(_ left: String, _ right: String) -> String {
+        guard let a = left.last, let b = right.first, a.isASCII, b.isASCII,
+              (a.isLetter || a.isNumber || ".!?,:;".contains(a)), b.isLetter || b.isNumber
+        else { return left + right }
+        return left + " " + right
+    }
+
+    static func destination(_ chosen: URL, suffix: String) -> URL {
+        var base = chosen
+        while base.pathExtension.lowercased() == suffix { base.deletePathExtension() }
+        return base.appendingPathExtension(suffix)
+    }
+
+    static func render(_ lines: [Line], subtitle: Bool = false, annotated: Bool = false,
+                       book: SpeakerBook = SpeakerBook(), absolute: Bool = false, origin: Double = 0) -> String {
+        let rows = lines.filter { !$0.preview && !$0.text.isEmpty }
+        let multiple = Set(rows.map(\.track)).count > 1
+        return rows.enumerated().map { index, line in
+            let speaker = multiple || line.speakers != nil || line.track.isPlayback ? "【\(line.label(book))】" : ""
+            if subtitle {
+                return "\(index + 1)\n\(timestamp(max(0, line.start - origin))) --> \(timestamp(max(0, line.end - origin)))\n\(speaker)\(line.text)\n"
+            }
+            let label = annotated ? "[\(line.time(absolute: absolute))] \(line.label(book))  " : speaker
+            return label + line.text
+        }.joined(separator: "\n")
+    }
+}

@@ -1,0 +1,586 @@
+import SwiftUI
+
+// The SwiftUI shell owns the sheets. Scrolling, text selection, row recycling
+// and scroll anchoring stay in AppKit, without a published scroll position.
+struct TranscriptView: View {
+    @ObservedObject var studio: Studio
+    @ObservedObject var cursor: PlaybackCursor
+    @State private var editing: Line?
+    @State private var draft = ""
+
+    var body: some View {
+        TranscriptTable(studio: studio, cursor: cursor) { row in
+            draft = row.text
+            editing = row
+        }
+        .sheet(item: $editing) { row in
+            VStack(alignment: .leading, spacing: 14) {
+                Text("発話を編集").font(.headline)
+                TextEditor(text: $draft).font(.body)
+                    .frame(minWidth: 360, idealWidth: 430, minHeight: 120, idealHeight: 145)
+                    .border(Color(nsColor: .separatorColor))
+                if let earlier = row.reference {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("途中結果（区間全体）").font(.caption).foregroundStyle(.secondary)
+                        Text(earlier).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    }.frame(maxWidth: 430, alignment: .leading)
+                }
+                HStack {
+                    Spacer()
+                    Button("キャンセル") { editing = nil }.keyboardShortcut(.cancelAction)
+                    Button("変更") { studio.replace(row, with: draft); editing = nil }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }.padding(20)
+        }
+    }
+}
+
+private struct SpeakerEditor: View {
+    let id: SpeakerID
+    @State var name: String
+    let complete: (String?) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("話者名").font(.headline)
+            TextField(id.initialName, text: $name).textFieldStyle(.roundedBorder)
+                .onSubmit { if name.count <= 40 { complete(name) } }
+            if name.count > 40 {
+                Text("40文字以内で入力してください").foregroundStyle(.red).font(.callout)
+            } else {
+                Text("今回の「\(id.initialName)」に一括適用（\(id.track.rawValue)）")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            HStack {
+                Button("番号に戻す") { complete("") }
+                Spacer()
+                Button("キャンセル") { complete(nil) }.keyboardShortcut(.cancelAction)
+                Button("変更") { complete(name) }.keyboardShortcut(.defaultAction).disabled(name.count > 40)
+            }
+        }.frame(width: 286).padding(16)
+    }
+}
+
+private struct TranscriptTable: NSViewRepresentable {
+    @ObservedObject var studio: Studio
+    @ObservedObject var cursor: PlaybackCursor
+    let edit: (Line) -> Void
+    func makeNSView(context: Context) -> TranscriptPanel { TranscriptPanel() }
+    func updateNSView(_ panel: TranscriptPanel, context: Context) {
+        panel.update(studio, cursor: cursor, edit: edit)
+    }
+}
+
+private enum RowStyle {
+    static let colors: [NSColor] = [0.615, 0.46, 0.053, 0.92, 0.756, 0.315, 0.535, 0.108].map { hue in
+        NSColor(name: nil) { appearance in
+            let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            return NSColor(hue: hue, saturation: dark ? 0.40 : 0.74,
+                           brightness: dark ? 1 : 0.50, alpha: 1)
+        }
+    }
+    static let font = NSFont.systemFont(ofSize: 15)
+    static let label = NSFont.systemFont(ofSize: 13, weight: .semibold)
+    static let paragraph: NSParagraphStyle = {
+        let p = NSMutableParagraphStyle()
+        p.lineSpacing = 3
+        p.lineBreakMode = .byWordWrapping
+        return p
+    }()
+    static func body(_ text: String, preview: Bool) -> NSAttributedString {
+        NSAttributedString(string: text.isEmpty ? "未認識" : text, attributes: [
+            .font: font, .paragraphStyle: paragraph,
+            .foregroundColor: preview || text.isEmpty ? NSColor.secondaryLabelColor : NSColor.labelColor
+        ])
+    }
+    static func field() -> NSTextField {
+        let text = NSTextField(wrappingLabelWithString: "")
+        text.isSelectable = true
+        text.lineBreakMode = .byWordWrapping
+        text.maximumNumberOfLines = 0
+        text.font = font
+        return text
+    }
+    static func inset(_ width: CGFloat) -> CGFloat { max(24, floor((width - 830) / 2)) }
+    static func textWidth(_ width: CGFloat, play: Bool) -> CGFloat {
+        max(80, width - 2 * inset(width) - (play ? 28 : 0))
+    }
+}
+
+private final class TranscriptCell: NSTableCellView {
+    static let reuse = NSUserInterfaceItemIdentifier("utterance")
+    private let bodyField = RowStyle.field()
+    private let timeButton = NSButton()
+    private let play = NSButton()
+    private let copyButton = NSButton()
+    private let pencil = NSButton()
+    private let source = NSTextField(labelWithString: "")
+    private let warning = NSButton()
+    private var names = [NSButton]()
+    private var area: NSTrackingArea?
+    private var inside = false
+    private var active = false
+    private var busy = false
+    private var hasMedia = false
+    private var line: Line?
+    private weak var host: TranscriptPanel?
+
+    init() {
+        super.init(frame: .zero)
+        identifier = Self.reuse
+        [play, copyButton, pencil, timeButton, warning].forEach { button in
+            button.title = ""
+            button.isBordered = false
+            button.imagePosition = .imageOnly
+            button.contentTintColor = .secondaryLabelColor
+            button.target = self
+            addSubview(button)
+        }
+        timeButton.imagePosition = .imageLeading
+        timeButton.font = .monospacedDigitSystemFont(ofSize: 10.5, weight: .regular)
+        timeButton.alignment = .right
+        timeButton.action = #selector(toggleTime)
+        play.action = #selector(playHere)
+        copyButton.action = #selector(copyLine)
+        pencil.action = #selector(editLine)
+        setSymbol(copyButton, "doc.on.doc", "発話をコピー")
+        setSymbol(pencil, "pencil", "編集")
+        source.font = .systemFont(ofSize: 12)
+        source.lineBreakMode = .byTruncatingMiddle
+        source.textColor = .secondaryLabelColor
+        warning.action = #selector(editLine)
+        warning.contentTintColor = .systemOrange
+        addSubview(source)
+        addSubview(bodyField)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func setSymbol(_ button: NSButton, _ symbol: String, _ title: String) {
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .regular))
+        button.setAccessibilityLabel(title)
+        button.toolTip = title
+    }
+
+    func configure(_ row: Line, in panel: TranscriptPanel) {
+        guard let studio = panel.studio else { return }
+        host = panel
+        busy = studio.busy
+        hasMedia = panel.media.contains(row.session)
+        active = panel.active.contains(row.id)
+        if line?.text != row.text || line?.preview != row.preview {
+            bodyField.attributedStringValue = RowStyle.body(row.text, preview: row.preview)
+        }
+        line = row
+        play.isHidden = !hasMedia || busy
+        if hasMedia {
+            setSymbol(play, active ? "speaker.wave.2.fill" : "play.fill", "ここから再生")
+            play.contentTintColor = active ? .controlAccentColor : .secondaryLabelColor
+        }
+        let absolute = studio.absolute && row.wallTime != nil
+        let stamp = row.time(absolute: absolute)
+        let prefix = absolute ? "時刻" : "経過時間"
+        timeButton.image = NSImage(systemSymbolName: absolute ? "clock" : "stopwatch", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .regular))
+        timeButton.attributedTitle = NSAttributedString(string: " " + stamp, attributes: [
+            .font: timeButton.font!, .foregroundColor: NSColor.secondaryLabelColor
+        ])
+        timeButton.setAccessibilityLabel(prefix + " " + stamp)
+        timeButton.toolTip = row.wallTime == nil ? "字幕の経過時間" : (absolute ? "経過時間に切り替え" : "時刻に切り替え")
+        warning.isHidden = !row.incomplete
+        if row.incomplete {
+            warning.isEnabled = !busy
+            let label = row.reference == nil ? "一部を認識できませんでした" : "途中結果と比較して編集"
+            setSymbol(warning, "exclamationmark.triangle", label)
+        }
+        let ids = row.identities
+        while names.count < ids.count {
+            let b = NSButton(title: "", target: self, action: #selector(rename(_:)))
+            b.isBordered = false
+            b.font = RowStyle.label
+            b.alignment = .left
+            b.cell?.lineBreakMode = .byTruncatingTail
+            b.tag = names.count
+            addSubview(b)
+            names.append(b)
+        }
+        for (i, b) in names.enumerated() {
+            b.isHidden = i >= ids.count
+            guard !b.isHidden else { continue }
+            let id = ids[i]
+            let name = studio.book.name(id)
+            let color = RowStyle.colors[studio.book.color(id) % RowStyle.colors.count]
+            b.attributedTitle = NSAttributedString(string: name, attributes: [
+                .font: RowStyle.label, .foregroundColor: row.preview ? color.withAlphaComponent(0.75) : color
+            ])
+            b.toolTip = row.preview ? "認識中" : "話者名を変更"
+            b.setAccessibilityLabel(row.preview ? name + "（認識中）" : name)
+        }
+        var labels = [String]()
+        if row.speakers?.isEmpty == true { labels.append("話者不明") }
+        if studio.sourceMarkers.contains(row.id) { labels.append(row.track.rawValue) }
+        source.stringValue = labels.joined(separator: "  ")
+        source.toolTip = source.stringValue
+        source.isHidden = labels.isEmpty
+        updateButtons()
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    override func layout() {
+        super.layout()
+        let inset = RowStyle.inset(bounds.width)
+        let left = inset + (hasMedia ? 28 : 0)
+        let right = bounds.width - inset
+        let y = isFlipped ? 9 : bounds.height - 29
+        timeButton.frame = NSRect(x: right - 66, y: y, width: 66, height: 20)
+        copyButton.frame = NSRect(x: right - 105, y: y, width: 21, height: 20)
+        pencil.frame = NSRect(x: right - 130, y: y, width: 21, height: 20)
+        warning.frame = NSRect(x: right - 152, y: y + 2, width: 16, height: 16)
+        play.frame = NSRect(x: inset, y: y, width: 19, height: 20)
+        var x = left
+        let end = right - (warning.isHidden ? 134 : 157)
+        var remaining = names.prefix(while: { !$0.isHidden }).count
+        for b in names where !b.isHidden {
+            let width = max(14, min(ceil(b.attributedTitle.size().width) + 3,
+                                   floor((end - x) / CGFloat(max(1, remaining))) - 6))
+            b.frame = NSRect(x: x, y: y, width: width, height: 20)
+            x += width + 6
+            remaining -= 1
+        }
+        source.frame = NSRect(x: x, y: y + 2, width: max(0, end - x), height: 16)
+        let width = RowStyle.textWidth(bounds.width, play: hasMedia)
+        bodyField.frame = NSRect(x: left - 2, y: isFlipped ? 32 : 10, width: width, height: max(1,bounds.height - 42))
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if active {
+            NSColor.controlAccentColor.withAlphaComponent(0.10).setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: RowStyle.inset(bounds.width) - 12, dy: 1),
+                         xRadius: 6, yRadius: 6).fill()
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let area { removeTrackingArea(area) }
+        let tracking = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                      owner: self, userInfo: nil)
+        area = tracking
+        addTrackingArea(tracking)
+        if let window { inside = bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) }
+        updateButtons()
+    }
+
+    private func updateButtons() {
+        let show = (inside || NSWorkspace.shared.isVoiceOverEnabled) && line?.preview == false
+        copyButton.isHidden = !show
+        pencil.isHidden = !show || busy
+    }
+    override func mouseEntered(with event: NSEvent) { inside = true; updateButtons() }
+    override func mouseExited(with event: NSEvent) { inside = false; updateButtons() }
+
+    @objc private func toggleTime() { if line?.wallTime != nil { host?.studio?.absolute.toggle() } }
+    @objc private func playHere() { if let line { host?.studio?.play(line) } }
+    @objc private func loopHere() { if let line { host?.studio?.play(line, repeating: true) } }
+    @objc private func copyLine() { if let line { host?.studio?.copy(line.text) } }
+    @objc private func editLine() { if let line { host?.edit?(line) } }
+    @objc private func rename(_ sender: NSButton) {
+        guard let line, !line.preview, line.identities.indices.contains(sender.tag) else { return }
+        host?.rename(line.identities[sender.tag], sender: sender)
+    }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard line?.preview == false else { return nil }
+        let result = NSMenu()
+        func add(_ name: String, _ action: Selector) {
+            result.addItem(withTitle: name, action: action, keyEquivalent: "").target = self
+        }
+        if !play.isHidden {
+            add("ここから再生", #selector(playHere))
+            add("この発話を繰り返す", #selector(loopHere))
+            result.addItem(.separator())
+        }
+        add("発話をコピー", #selector(copyLine))
+        if !busy { add("編集…", #selector(editLine)) }
+        return result
+    }
+}
+
+private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewDelegate {
+    weak var studio: Studio?
+    var edit: ((Line) -> Void)?
+    var active = Set<UUID>()
+    var media = Set<UUID>()
+    private let scroll = NSScrollView()
+    private let table = NSTableView()
+    private let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("text"))
+    private let jump = NSButton()
+    private let measure = RowStyle.field()
+    private var rows = [Line]()
+    private var heights = [UUID: CGFloat]()
+    private var positions = [UUID: Int]()
+    private var revision = -1
+    private var busy = false
+    private var absolute = false
+    private var lastSize = NSSize.zero
+    private var tail = TailFollow()
+    private var changing = false
+    private var dragging = false
+    private var lastY: CGFloat = 0
+    private var reviewing = false
+    private var followingAudio = false
+    private var focus: UUID?
+    private var lastJump = 0
+    private var popover: NSPopover?
+
+    init() {
+        super.init(frame: .zero)
+        table.style = .plain
+        table.headerView = nil
+        table.intercellSpacing = .zero
+        table.backgroundColor = .textBackgroundColor
+        table.selectionHighlightStyle = .none
+        table.allowsColumnResizing = false
+        table.allowsColumnReordering = false
+        table.usesAutomaticRowHeights = false
+        table.columnAutoresizingStyle = .noColumnAutoresizing
+        table.rowHeight = 65
+        table.focusRingType = .none
+        column.minWidth = 1
+        column.resizingMask = []
+        table.addTableColumn(column)
+        table.dataSource = self
+        table.delegate = self
+        scroll.drawsBackground = true
+        scroll.backgroundColor = .textBackgroundColor
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.documentView = table
+        addSubview(scroll)
+        jump.target = self
+        jump.action = #selector(jumpToTarget)
+        jump.bezelStyle = .rounded
+        jump.imagePosition = .imageLeading
+        jump.isHidden = true
+        addSubview(jump)
+        scroll.contentView.postsBoundsChangedNotifications = true
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(moved), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+        center.addObserver(self, selector: #selector(startScroll), name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+        center.addObserver(self, selector: #selector(stopScroll), name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    override func layout() {
+        super.layout()
+        let sizeChanged = bounds.size != lastSize
+        lastSize = bounds.size
+        let width = max(1, bounds.width)
+        let isFirst = column.width <= 100
+        let previous = anchor()
+        let prior = changing
+        changing = true
+        scroll.frame = bounds
+        let contentWidth = max(1, min(width, scroll.contentSize.width))
+        let resized = abs(contentWidth - column.width) >= 0.5
+        if resized {
+            column.width = contentWidth
+            heights.removeAll(keepingCapacity: true)
+            if !rows.isEmpty {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0
+                    table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: rows.indices))
+                }
+            }
+        }
+        if (sizeChanged || resized) && !rows.isEmpty && !dragging {
+            if !reviewing && (tail.enabled || isFirst) { pin() }
+            else if resized { restore(previous) }
+        }
+        jump.frame = NSRect(x: bounds.width - 142, y: isFlipped ? bounds.height - 47 : 14, width: 128, height: 32)
+        lastY = scroll.contentView.bounds.minY
+        changing = prior
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        guard rows.indices.contains(row) else { return 65 }
+        let line = rows[row]
+        if let cached = heights[line.id] { return cached }
+        let w = RowStyle.textWidth(column.width, play: media.contains(line.session))
+        measure.attributedStringValue = RowStyle.body(line.text, preview: line.preview)
+        let size = measure.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: w, height: 1_000_000))
+        let h = 44 + ceil(max(19, size?.height ?? 19))
+        heights[line.id] = h
+        return h
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard rows.indices.contains(row) else { return nil }
+        let cell = (tableView.makeView(withIdentifier: TranscriptCell.reuse, owner: nil) as? TranscriptCell) ?? TranscriptCell()
+        cell.configure(rows[row], in: self)
+        return cell
+    }
+
+    private func refreshVisible() {
+        let range = table.rows(in: table.visibleRect)
+        guard range.location != NSNotFound else { return }
+        for i in range.location..<NSMaxRange(range) where rows.indices.contains(i) {
+            (table.view(atColumn: 0, row: i, makeIfNecessary: false) as? TranscriptCell)?.configure(rows[i], in: self)
+        }
+    }
+
+    // Snapshot the first visible row before a draft grows or shrinks. A
+    // reader inspecting older text should not jump when the last row wraps.
+    private func anchor() -> (UUID, CGFloat)? {
+        guard !rows.isEmpty, !tail.enabled || reviewing else { return nil }
+        let y = scroll.contentView.bounds.minY
+        let row = table.row(at: NSPoint(x: 1,y: max(0,y)))
+        guard rows.indices.contains(row) else { return nil }
+        return (rows[row].id, y - table.rect(ofRow: row).minY)
+    }
+
+    private func restore(_ previous: (UUID, CGFloat)?) {
+        guard let previous, let index = positions[previous.0] else { return }
+        move(to: table.rect(ofRow: index).minY + previous.1)
+    }
+
+    func update(_ studio: Studio, cursor: PlaybackCursor, edit: @escaping (Line) -> Void) {
+        self.studio = studio
+        self.edit = edit
+        let nextActive = Set(cursor.active.map(\.id))
+        let dataChanged = revision != studio.revision || rows.count != studio.lines.count
+        let flagsChanged = absolute != studio.absolute || busy != studio.busy
+        let seek = cursor.jump != lastJump
+        let cueChanged = focus != cursor.focus
+        guard dataChanged || flagsChanged || seek || nextActive != active || cueChanged else { return }
+        changing = true
+        defer {
+            lastY = scroll.contentView.bounds.minY
+            changing = false
+            updateJump()
+        }
+        if studio.busy && !busy && reviewing {
+            reviewing = false
+            tail.enabled = true
+            followingAudio = false
+        }
+        if !studio.busy && seek { reviewing = true; followingAudio = true }
+        let previous = anchor()
+        let oldMedia = media
+        media = Set(studio.clips.map(\.id))
+        absolute = studio.absolute
+        busy = studio.busy
+        active = busy ? [] : nextActive
+        focus = busy ? nil : cursor.focus
+        lastJump = cursor.jump
+        if dataChanged || media != oldMedia {
+            revision = studio.revision
+            let old = rows
+            rows = studio.lines
+            var changed = IndexSet()
+            for i in rows.indices {
+                let row = rows[i]
+                let moved = i >= old.count || row.id != old[i].id
+                if moved || row.text != old[i].text || media.contains(row.session) != oldMedia.contains(row.session) {
+                    heights[row.id] = nil
+                    changed.insert(i)
+                }
+            }
+            for (index, oldRow) in old.enumerated() where index >= rows.count || oldRow.id != rows[index].id {
+                positions[oldRow.id] = nil
+                heights[oldRow.id] = nil
+            }
+            for i in changed { positions[rows[i].id] = i }
+            if heights.count > rows.count + 32 { heights = heights.filter { positions[$0.key] != nil } }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                if old.isEmpty { table.reloadData() }
+                else {
+                    if old.count != rows.count { table.noteNumberOfRowsChanged() }
+                    if !changed.isEmpty { table.noteHeightOfRows(withIndexesChanged: changed) }
+                }
+            }
+            if !dragging {
+                if !reviewing && tail.enabled { pin() }
+                else if !changed.isEmpty { restore(previous) }
+            }
+        }
+        if reviewing && followingAudio && !dragging && (seek || cueChanged) { reveal() }
+        refreshVisible()
+    }
+
+    private var targetRect: NSRect? {
+        guard let focus, let index = positions[focus] else { return nil }
+        return table.rect(ofRow: index)
+    }
+    private var distance: CGFloat { max(0, table.frame.height - scroll.contentView.bounds.maxY) }
+    private func move(to y: CGFloat) {
+        let target = min(max(0, table.frame.height - scroll.contentView.bounds.height), max(0,y))
+        guard abs(scroll.contentView.bounds.minY - target) > 0.5 else { return }
+        let prior = changing
+        changing = true
+        scroll.contentView.scroll(to: NSPoint(x: 0,y: target))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        lastY = scroll.contentView.bounds.minY
+        changing = prior
+    }
+    private func pin() { move(to: table.frame.height) }
+    private func reveal() {
+        guard let rect = targetRect else { return }
+        let view = scroll.contentView.bounds
+        if !view.contains(rect) { move(to: rect.minY - max(0, (view.height - rect.height) * 0.38)) }
+    }
+    private func updateJump() {
+        let show = reviewing ? (!followingAudio && targetRect.map { !$0.intersects(scroll.contentView.bounds) } == true) : !tail.enabled
+        guard show else { if !jump.isHidden { jump.isHidden = true }; return }
+        let label = reviewing ? "再生位置へ" : "最新へ"
+        if jump.title != label {
+            jump.title = label
+            jump.image = NSImage(systemSymbolName: reviewing ? "scope" : "arrow.down", accessibilityDescription: nil)
+        }
+        if jump.isHidden { jump.isHidden = false }
+    }
+    @objc private func jumpToTarget() {
+        if reviewing { followingAudio = true; reveal() }
+        else { tail.enabled = true; pin() }
+        updateJump()
+    }
+    @objc private func startScroll() { dragging = true }
+    @objc private func stopScroll() {
+        dragging = false
+        if !reviewing && tail.enabled { pin() }
+        updateJump()
+    }
+    @objc private func moved() {
+        let y = scroll.contentView.bounds.minY
+        defer { lastY = y }
+        guard !changing, abs(y - lastY) >= 0.1 else { return }
+        if reviewing {
+            followingAudio = false
+        } else {
+            tail.update(distance: distance, userMoved: dragging || y < lastY)
+        }
+        updateJump()
+    }
+
+    func rename(_ id: SpeakerID, sender: NSButton) {
+        guard let studio else { return }
+        popover?.close()
+        let p = NSPopover()
+        p.behavior = .transient
+        let editor = SpeakerEditor(id: id, name: studio.book.name(id)) { [weak p, weak studio] name in
+            p?.close()
+            if let name { studio?.rename(id, to: name) }
+        }
+        p.contentViewController = NSHostingController(rootView: editor)
+        popover = p
+        p.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
+    }
+}

@@ -1,0 +1,18 @@
+DownEcho uses Cohere Transcribe 2 (2B).
+Original weights by Cohere, Apache License 2.0 (see LICENSE-Apache-2.txt).
+https://huggingface.co/CohereLabs/cohere-transcribe-2.0
+
+The weights bundled here were converted to GGUF and quantized to Q8_0 by
+handy-computer for use with transcribe.cpp. They were not trained by DownEcho.
+https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf
+
+VAD: Silero VAD v6.2. See LICENSE-silero.txt and NOTICE-silero.txt.
+https://huggingface.co/handy-computer/silero-vad-v6.2-gguf
+
+Inference: transcribe.cpp v0.6.0 with ggml. See LICENSE-transcribe.txt and LICENSE-ggml.txt.
+https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0
+
+Speaker diarization: NVIDIA Nemotron 3 Diarization, BF16 GGUF.
+https://huggingface.co/nvidia/Nemotron-3-Diarization
+https://huggingface.co/handy-computer/Nemotron-3-Diarization-gguf
+See LICENSE-nemotron.txt and NOTICE-nemotron.txt (OpenMDW 1.1).

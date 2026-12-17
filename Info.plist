@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>DownEcho</string>
+    <key>CFBundleDisplayName</key><string>DownEcho</string>
+    <key>CFBundleIdentifier</key><string>local.downecho.app</string>
+    <key>CFBundleExecutable</key><string>DownEcho</string>
+    <key>CFBundleIconFile</key><string>DownEcho.icns</string>
+    <key>CFBundleShortVersionString</key><string>1.8</string>
+    <key>CFBundleVersion</key><string>10</string>
+    <key>CFBundleDevelopmentRegion</key><string>ja</string>
+    <key>CFBundleLocalizations</key><array><string>ja</string></array>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>LSMinimumSystemVersion</key><string>15.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>あなたの声をこのMac内で文章に変換します。録音を選ぶと指定したフォルダに音声も保存します。</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>通話や動画など、Macで再生している音声をこのMac内で文字に変換します。録音を選ぶと音声も保存します。画面の映像は取得しません。</string>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+</dict>
+</plist>
