@@ -22,12 +22,6 @@ struct TranscriptView: View {
                 TextEditor(text: $draft).font(.body)
                     .frame(minWidth: 360, idealWidth: 430, minHeight: 120, idealHeight: 145)
                     .border(Color(nsColor: .separatorColor))
-                if let earlier = row.reference {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("途中結果（区間全体）").font(.caption).foregroundStyle(.secondary)
-                        Text(earlier).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    }.frame(maxWidth: 430, alignment: .leading)
-                }
                 HStack {
                     Spacer()
                     Button("キャンセル") { editing = nil }.keyboardShortcut(.cancelAction)
@@ -178,7 +172,7 @@ private final class TranscriptCell: NSTableCellView {
         source.font = .systemFont(ofSize: 12)
         source.lineBreakMode = .byTruncatingMiddle
         source.textColor = .secondaryLabelColor
-        warning.action = #selector(editLine)
+        warning.action = #selector(inspect)
         warning.contentTintColor = .systemOrange
         addSubview(source)
         addSubview(bodyField)
@@ -219,9 +213,7 @@ private final class TranscriptCell: NSTableCellView {
         timeButton.toolTip = row.wallTime == nil ? "字幕の経過時間" : (absolute ? "経過時間に切り替え" : "時刻に切り替え")
         warning.isHidden = !row.incomplete
         if row.incomplete {
-            warning.isEnabled = !busy
-            let label = row.reference == nil ? "一部を認識できませんでした" : "途中結果と比較して編集"
-            setSymbol(warning, "exclamationmark.triangle", label)
+            setSymbol(warning, "exclamationmark.triangle.fill", "聞き取れなかった可能性のある区間を確認")
         }
         let ids = row.identities
         while names.count < ids.count {
@@ -266,7 +258,7 @@ private final class TranscriptCell: NSTableCellView {
         timeButton.frame = NSRect(x: right - 66, y: y, width: 66, height: 20)
         copyButton.frame = NSRect(x: right - 105, y: y, width: 21, height: 20)
         pencil.frame = NSRect(x: right - 130, y: y, width: 21, height: 20)
-        warning.frame = NSRect(x: right - 152, y: y + 2, width: 16, height: 16)
+        warning.frame = NSRect(x: right - 155, y: y - 2, width: 24, height: 24)
         play.frame = NSRect(x: inset, y: y, width: 19, height: 20)
         var x = left
         let end = right - (warning.isHidden ? 134 : 157)
@@ -317,6 +309,10 @@ private final class TranscriptCell: NSTableCellView {
     @objc private func loopHere() { if let line { host?.studio?.play(line, repeating: true) } }
     @objc private func copyLine() { if let line { host?.studio?.copy(line.text) } }
     @objc private func editLine() { if let line { host?.edit?(line) } }
+    @objc private func inspect() {
+        guard let line, let studio = host?.studio else { return }
+        studio.inspecting = studio.reviews.first { $0.id == line.id }
+    }
     @objc private func rename(_ sender: NSButton) {
         guard let line, !line.preview, line.identities.indices.contains(sender.tag) else { return }
         host?.rename(line.identities[sender.tag], sender: sender)
@@ -646,5 +642,62 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
         p.contentViewController = NSHostingController(rootView: editor)
         popover = p
         p.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
+    }
+}
+
+// A phrase can span several speakers. Show the same time range on both
+// sides of the comparison, without overwriting a single speaker's line.
+struct RecognitionReview: View {
+    @ObservedObject var studio: Studio
+    let item: Studio.Review
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("聞き取りの確認").font(.headline)
+                Spacer()
+                Text(item.row.track.rawValue + "  " + Transcript.clock(item.row.start))
+                    .monospacedDigit().foregroundStyle(.secondary)
+            }
+            Text(item.row.reference == nil
+                ? "認識が途中で途切れました。聞き取れた部分を残しています。"
+                : "途中で聞き取れた言葉の一部を、再認識で確認できませんでした。")
+                .fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("確定した文章").font(.callout).foregroundStyle(.secondary)
+                    Text(item.text.isEmpty ? "未認識" : item.text).textSelection(.enabled)
+                    if let earlier = item.row.reference {
+                        Divider()
+                        HStack {
+                            Text("途中結果").font(.callout).foregroundStyle(.secondary)
+                            Spacer()
+                            Button(copied ? "コピーしました" : "途中結果をコピー") {
+                                studio.copy(earlier)
+                                copied = true
+                            }.buttonStyle(.link).font(.callout)
+                        }
+                        Text(earlier).textSelection(.enabled)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(maxHeight: 260)
+            HStack {
+                if !studio.busy && studio.clips.contains(where: { $0.id == item.row.session }) {
+                    Button("ここから再生", systemImage: "play.fill") {
+                        studio.inspecting = nil
+                        studio.play(item.row)
+                    }
+                }
+                Spacer()
+                if studio.reviews.count > 1, let current = studio.reviews.firstIndex(where: { $0.id == item.id }) {
+                    Text("\(current + 1) / \(studio.reviews.count)").foregroundStyle(.secondary)
+                    Button("次の区間") {
+                        studio.inspecting = studio.reviews[(current + 1) % studio.reviews.count]
+                    }
+                }
+                Button("閉じる") { studio.inspecting = nil }.keyboardShortcut(.cancelAction)
+            }
+        }.padding(20).frame(width: 480)
     }
 }

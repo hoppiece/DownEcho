@@ -64,11 +64,12 @@ let backendStatus = transcribe_init_backends_default()
 // for a second listen, never text to splice into a commit or a paste.
 struct PhraseReview {
     enum Plan: Equatable {
-        case halves, quarters
+        case halves, thirds, quarters
         case around([Int])
         var parts: Int {
             switch self {
             case .halves: return 2
+            case .thirds: return 3
             case .quarters: return 4
             case let .around(cuts): return cuts.count + 1
             }
@@ -128,7 +129,7 @@ struct PhraseReview {
         return nil
     }
 
-    // Retain a single comparison in the editor only when a second pass
+    // Retain a single comparison in memory only when a second pass
     // could not verify a large change. This is never part of the transcript.
     func reference(for final: Recognition, samples: Int) -> String? {
         guard final.incomplete else { return nil }
@@ -169,21 +170,34 @@ struct PhraseReview {
             guard original.splits == 0 else { return fallback }
             plan = sparse && n >= 192_000 && speech >= 8 ? .quarters : .halves
         }
+        // Repeating a greedy decode on identical samples seldom helps.
+        // Move the boundaries once more only for unresolved draft loss.
         // Include previous cap recovery in the seven-window budget.
-        guard 1 + 2 * original.splits + plan.parts <= 7,
-              let candidate = try? retry(plan), !candidate.incomplete else { return fallback }
-        let revised = Self.key(candidate.text)
-        let gain = revised.count - base.count
-        guard gain >= (suspect ? 3 : 5), !Self.loop(revised),
-              Self.matched(base, revised) * 4 >= base.count * 3 else { return fallback }
-        // Require independent support for lost wording. A sparse file has
-        // only VAD and the agreement of the whole and split passes.
-        let evidence = larger + [missing].compactMap { $0 }
-        let supported = evidence.contains { hint in
-            Self.matched(hint.key, revised) - Self.matched(hint.key, base) >= 3
+        var plans = [plan]
+        if suspect && n >= 76_800 && speech >= 2 {
+            plans.append(plan == .halves ? .thirds : .halves)
         }
-        guard supported || (sparse && !suspect && revised.count >= 6) else { return fallback }
-        return candidate
+        let evidence = larger + [missing].compactMap { $0 }
+        var remaining = 6 - 2 * original.splits
+        for (attempt, strategy) in plans.enumerated() {
+            guard strategy.parts <= remaining else { break }
+            remaining -= strategy.parts
+            guard let candidate = try? retry(strategy) else { break }
+            guard !candidate.incomplete else { continue }
+            let revised = Self.key(candidate.text)
+            let gain = revised.count - base.count
+            guard gain >= (suspect ? 3 : 5), !Self.loop(revised),
+                  Self.matched(base, revised) * 4 >= base.count * 3 else { continue }
+            // Extra fragments can introduce false words. Require stronger
+            // agreement on the last pass, including most of a lost draft.
+            let supported = evidence.contains { hint in
+                let shared = Self.matched(hint.key, revised)
+                return shared - Self.matched(hint.key, base) >= 3 &&
+                    (attempt == 0 || shared * 4 >= 3 * hint.key.count)
+            }
+            if supported || (sparse && !suspect && revised.count >= 6) { return candidate }
+        }
+        return fallback
     }
 }
 
@@ -230,6 +244,10 @@ final class Decoder {
                 boundaries = [0] + cuts + [pcm.count]
             case .halves:
                 boundaries = [0, quietCut(pcm, from: 0, to: pcm.count), pcm.count]
+            case .thirds:
+                let third = pcm.count / 3
+                boundaries = [0, quietCut(pcm, from: 0, to: third * 2, radius: 4_800),
+                              quietCut(pcm, from: third, to: pcm.count, radius: 4_800), pcm.count]
             case .quarters:
                 let mid = quietCut(pcm, from: 0, to: pcm.count)
                 boundaries = [0, mid, pcm.count]

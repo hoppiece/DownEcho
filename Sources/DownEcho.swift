@@ -213,6 +213,16 @@ struct MainView: View {
                                 .buttonStyle(.borderless).labelStyle(.iconOnly)
                         }
                     }.padding(.horizontal, 16).padding(.vertical, 10)
+                } else if !studio.busy, studio.showReviews, let first = studio.reviews.first {
+                    Divider()
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Text("抜けの可能性がある区間　\(studio.reviews.count)件").font(.callout)
+                        Spacer()
+                        Button("確認") { studio.inspecting = first }
+                        Button("閉じる", systemImage: "xmark") { studio.showReviews = false }
+                            .buttonStyle(.borderless).labelStyle(.iconOnly)
+                    }.padding(.horizontal, 16).padding(.vertical, 9)
                 }
                 if !studio.busy && !studio.clips.isEmpty {
                     Divider()
@@ -246,6 +256,9 @@ struct MainView: View {
             studio.launch()
         }
         .onDisappear { studio.windowClosed() }
+        .sheet(item: $studio.inspecting) { review in
+            RecognitionReview(studio: studio, item: review)
+        }
         .alert("新しい文字起こしを始めますか？", isPresented: $studio.showReset) {
             Button("キャンセル", role: .cancel) { }
             Button("消去して新規作成", role: .destructive) { studio.reset() }

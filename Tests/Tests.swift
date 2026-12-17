@@ -350,6 +350,19 @@ struct Tests {
             try require(!trimmed.incomplete && retries == 2, "exclude drafts extending past the actual VAD boundary")
             let file = Phrase(track: .file, start: 0, samples: Array(repeating: 0, count: 224_000),
                               voiceCenters: Array(stride(from: 256, to: 224_000, by: 512)))
+            var attempts = [PhraseReview.Plan]()
+            let spoken = Phrase(track: .system, start: 0, samples: Array(file.samples.prefix(160_000)),
+                                voiceCenters: file.voiceCenters.filter { $0 < 160_000 })
+            let alternative = review.resolve(brief, phrase: spoken) { plan in
+                attempts.append(plan)
+                return plan == .thirds ? second : brief
+            }
+            try require(attempts == [.halves, .thirds] && alternative.text == second.text && !alternative.incomplete,
+                        "a different cut can resolve an omission after the first retry")
+            let dubious = review.resolve(brief, phrase: spoken) { plan in
+                plan == .thirds ? answer("お知らせです。次の会議。聞き取れない内容") : brief
+            }
+            try require(dubious.incomplete && dubious.text == brief.text, "reject weak evidence on a second retry")
             let fromFile = PhraseReview().resolve(brief, phrase: file) { plan in retries += plan.parts; return second }
             try require(retries == 6 && fromFile.text == second.text, "very sparse long audio can recover without drafts")
             let quiet = PhraseReview().resolve(brief, phrase: ph) { _ in retries += 1; return second }

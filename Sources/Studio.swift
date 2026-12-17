@@ -144,6 +144,14 @@ final class Studio: ObservableObject {
     @Published private(set) var shortcutReady = false
     @Published var notice: String?
     @Published var error: String?
+    struct Review: Identifiable {
+        let row: Line
+        let text: String
+        var id: UUID { row.id }
+    }
+    @Published private(set) var reviews = [Review]()
+    @Published var inspecting: Review?
+    @Published var showReviews = false
     @Published private var unsavedSessions = Set<UUID>()
     var unsaved: Bool { !unsavedSessions.isEmpty }
     // Re-evaluated only on structural changes, not on every menu redraw.
@@ -476,6 +484,7 @@ final class Studio: ObservableObject {
         processed = false
         insertionFailed = false
         diagnostic = nil
+        showReviews = false
         statistics.progress = 0
         dictation = DictationBuffer()
         statistics.speed = Performance()
@@ -658,6 +667,10 @@ final class Studio: ObservableObject {
                      reference: row.reference)
             }
             let resolved = draftRows.replace(update, in: &lines)
+            if let row = resolved.first, row.incomplete && !row.preview {
+                reviews.append(Review(row: row, text: resolved.map(\.text).joined()))
+                showReviews = true
+            }
             if singleClip && !resolved.isEmpty { singleClip = false }
             for line in resolved {
                 book.register(line)
@@ -681,10 +694,9 @@ final class Studio: ObservableObject {
             error = message
             hud.show("録音を保存できません。DownEcho を確認してください", temporary: true)
         case let .incomplete(track, position):
-            let time = Transcript.clock(offset + position)
-            let message = "\(track.rawValue) \(time) の一部を認識できませんでした。"
-            if diagnostic == nil { diagnostic = message }
-            flash(message)
+            if wantsInsertion && diagnostic == nil {
+                diagnostic = "\(track.rawValue) \(Transcript.clock(position)) の一部が抜けている可能性があります。"
+            }
         case let .warning(message):
             diagnostic = message
             if !wantsInsertion && error == nil { error = message }
@@ -716,7 +728,7 @@ final class Studio: ObservableObject {
         if error == nil { error = diagnostic }
         if error == nil {
             if wasFile && requestedStop { flash("読み込みを中断") }
-            else if !hasNewText {
+            else if !hasNewText && !showReviews {
                 if noSystemSignal { error = "Mac の音声を検出できません。再生状態とシステムオーディオ録音の許可を確認してください。" }
                 else { flash("発話なし") }
             }
@@ -751,6 +763,7 @@ final class Studio: ObservableObject {
         lines[index].text = trimmed
         lines[index].incomplete = false
         lines[index].reference = nil
+        reviews.removeAll { $0.id == row.id }
         indexLines()
         unsavedSessions.insert(row.session)
     }
@@ -815,6 +828,9 @@ final class Studio: ObservableObject {
         dictation = DictationBuffer()
         forgetDictation()
         clips = []
+        inspecting = nil
+        reviews.removeAll()
+        showReviews = false
         lines = []
         indexLines()
         book = SpeakerBook()

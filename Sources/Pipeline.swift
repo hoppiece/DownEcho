@@ -361,8 +361,9 @@ final class Pipeline {
             let reference = review.reference(for: result, samples: phrase.samples.count)
             for i in rows.indices {
                 rows[i].preview = phrase.preview
-                rows[i].incomplete = result.incomplete
-                rows[i].reference = reference
+                // The comparison spans the entire phrase, not each speaker.
+                rows[i].incomplete = result.incomplete && i == rows.startIndex
+                rows[i].reference = i == rows.startIndex ? reference : nil
             }
             notify(.lines(rows))
             if !phrase.preview {
