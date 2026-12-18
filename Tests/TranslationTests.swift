@@ -32,6 +32,23 @@ extension Tests {
                     queue.finish(resumed), "preempted drafts are retried under a fresh ticket")
         let backlog = queue.next()!
         try require(backlog.id == old.id && queue.finish(backlog), "history runs after live jobs")
+        for live in [a, c] {
+            let tail = row("next historical cue")
+            queue.enqueue([old, tail], target: .english, backfill: true)
+            let preempted = queue.next()!
+            queue.enqueue([live], target: .english)
+            guard let next = queue.next(), next.id == live.id, queue.finish(next),
+                  let retry = queue.next(), retry.id == old.id, !queue.finish(preempted),
+                  queue.finish(retry), let last = queue.next(), last.id == tail.id, queue.finish(last)
+            else { throw Problem("history blocked a live translation or a cancelled request won") }
+        }
+        try require(true, "live drafts and finals preempt in-flight history and resume it in order")
+        queue.enqueue([old], target: .english, backfill: true)
+        _ = queue.next()
+        queue.enqueue([c], target: .english)
+        let priority = queue.next()!
+        queue.enqueue([], target: .english, removed: [old.id])
+        try require(queue.finish(priority) && queue.next() == nil, "removed history is never retried")
         queue.enqueue([a,b], target: .japanese)
         queue.enqueue([], target: .japanese, removed: [a.id])
         try require(queue.next() == nil, "disappearing draft turns are dropped")
