@@ -43,6 +43,10 @@ Test a new translation against a late draft, a changed language and an edit.
 - `Pipeline.swift` serializes feature extraction and inference on separate
   queues. Deliver events on the main queue. Keep model sessions on their
   owning queue and release them before Metal shuts down.
+- `PlaybackReference.swift` aligns render and capture clocks. `MicrophoneProcessing.swift`
+  processes mic audio on the signal queue before VAD. Preserve raw recording samples
+  and drain pending frames on switches and stop. `Scripts/build-audio.sh` builds the
+  verified SpeexDSP source with the system compiler.
 - `Engine.swift` segments and decodes audio. `Speakers.swift` maps speaker
   intervals to character boundaries. Preserve the complete ASR string.
 - `Studio.swift` controls sessions. `Dictation.swift` manages shortcuts and

@@ -22,6 +22,8 @@ Apple Silicon 搭載 Mac、macOS 15 以降に対応します。[GitHub Releases]
 - **⌘ 2回押しでの音声入力**: 他のアプリの入力欄で同じ `⌘` キーを 2 回押すと、マイク音声を認識して貼り付けます（アクセシビリティ許可が必要）。元のクリップボード内容を退避・復元します。
 - **日英 UI**: アプリの表示言語と音声認識の対象言語を独立して切り替えられます。
 
+**設定 → マイク** では、スピーカー音の回り込みと雑音の抑制を切り替えられます。マイクと再生元1つを同時に使うときは、初期設定でエコーを抑えます。雑音抑制はオフです。どちらも認識用の音声にだけ適用され、保存するWAVは変わりません。
+
 ## リアルタイム翻訳（実験的）
 
 サイドバーの **翻訳（実験的）** をオンにすると、発話の下に訳文が表示されます。**設定 → 原文と訳文 → 左右** で、原文を左、訳文を右に並べられます。日英の自動切り替えのほか、翻訳先を日本語または英語に固定できます。途中訳は PLaMo 3 Translate 0.8B、確定訳は 2B で生成します。翻訳先と同じ言語だと判定した発話は原文をそのまま使います。英語の文が同じ話者の次の行に続く場合、2行をまとめて訳すことがあります。TXT・SRT・他アプリへの音声入力には原文を使います。
@@ -55,6 +57,7 @@ open .build/DownEcho.app
 | [llama.cpp b13360](https://github.com/ggml-org/llama.cpp/releases/tag/b13360) | 翻訳用 XPC サービス | `llama.framework` | MIT |
 | [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)・[論文](https://arxiv.org/abs/2612.19230) | 音声認識（2B） | `Q8_0` GGUF | Apache-2.0 |
 | [NVIDIA Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization)・[論文](https://arxiv.org/abs/2611.12246) | 話者分離（最大 8 人/系統） | `BF16` GGUF | OpenMDW-1.1 |
+| [SpeexDSP 1.2.1](https://github.com/xiph/speexdsp/tree/SpeexDSP-1.2.1) · [Valin, 2007](https://arxiv.org/abs/1602.08044) | エコー・雑音抑制 | 静的リンク | [BSD](https://github.com/xiph/speexdsp/blob/SpeexDSP-1.2.1/COPYING) |
 | [Silero VAD v6.2](https://github.com/snakers4/silero-vad/tree/v6.2) | 発話区間検出（32 ms） | `F32` GGUF | MIT |
 | [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) / `ggml` | Metal / CPU 推論 | `CTranscribe.framework` | MIT |
 

@@ -14,7 +14,13 @@ DownEcho converts the microphone and each playback source to separate 16 kHz mon
 
 [Scheduling](../Sources/Pipeline.swift) · [Speaker state](../Sources/Speakers.swift)
 
-With one playback source and a microphone, DownEcho keeps up to 20 seconds of [playback audio](../Sources/PlaybackReference.swift) in memory. It estimates the delay and checks the waveform and its first difference across active windows. Only close matches suppress the microphone cue. The recording uses the original audio. Reverberation can leave duplicates, and quiet speech masked by playback can be missed.
+## Removing playback from the microphone
+
+With a mic and one playback source, [normalized cross-correlation](../Sources/PlaybackReference.swift) estimates the delay between streams. During adaptation, a sparse fit can explain the direct path and early reflections. It must leave a small residual on both the raw and pre-emphasized signals.
+
+The [mic processor](../Sources/MicrophoneProcessing.swift) uses [SpeexDSP](https://www.speex.org/docs/manual/speex-manual/node7.html) in 20 ms frames. Its adaptive filter uses [Valin’s variable learning rate](https://arxiv.org/abs/1602.08044) during double talk. Silero receives the residual. Recording keeps the original signals. Reverberation or clock drift can leave echoes or attenuate quiet speech.
+
+Optional noise reduction attenuates stationary noise. A narrow notch targets a strong, stable high tone after half a second. [Tone detection](https://ftp.esat.kuleuven.be/pub/stadius/vanwaterschoot/reports/08-216.pdf) can also pick up wanted sounds. The app does not change speaker output or the signal sent to a call.
 
 ## Where to change speakers
 

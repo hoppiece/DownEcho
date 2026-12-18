@@ -14,7 +14,13 @@
 
 [処理の順序](../Sources/Pipeline.swift) · [話者の状態管理](../Sources/Speakers.swift)
 
-マイクと再生元ひとつを同時に使う場合は、[再生音とマイクの波形](../Sources/PlaybackReference.swift)を最大20秒の履歴で照合する。遅延を合わせた後、音量のある各区間で波形とその差分がよく一致したときだけ、マイク側の重複を省く。録音はこの判定の前に行う。反響が強いと重複が残り、再生音に埋もれた小声は見落とすことがある。
+## マイクに回り込んだ再生音を引く
+
+マイクと再生元1つを同時に使うときは、[正規化相互相関](../Sources/PlaybackReference.swift)で入力間のずれを推定する。発話の冒頭では直接音と初期反射を少数の遅延波で近似し、元の波形と高域を強調した波形の両方で残差が十分小さい場合に使う。
+
+[マイクの前処理](../Sources/MicrophoneProcessing.swift)では [SpeexDSP](https://www.speex.org/docs/manual/speex-manual/node7.html) の適応フィルターが20ミリ秒ごとに音の伝わり方を更新する。双方が同時に話すときの学習率を変える[Valinの方式](https://arxiv.org/abs/1602.08044)を使う。残った音をSileroに渡し、保存するWAVには処理前の音を使う。反響や機器のクロック差によって、再生音が残ったり小声が弱まったりすることがある。
+
+雑音抑制を有効にすると、定常雑音を抑え、周波数が安定した強い高音に限って狭い帯域を減衰させる。[持続音の検出](https://ftp.esat.kuleuven.be/pub/stadius/vanwaterschoot/reports/08-216.pdf)には誤検出の余地がある。DownEchoはスピーカーや通話相手に送る音声を変更しない。
 
 ## 話者が切り替わる位置を決める
 

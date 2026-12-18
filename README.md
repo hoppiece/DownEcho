@@ -22,6 +22,8 @@ On first launch, choose **Download** to fetch three models from Hugging Face (2.
 - **Double-⌘ dictation**: Double-tap the same `⌘` key in another app's text field to dictate from the microphone. Requires Accessibility access and pastes via a temporary pasteboard lease that restores prior contents.
 - **Bilingual UI**: English and Japanese interface, configured independently of the speech recognition language.
 
+In **Settings → Microphone**, echo cancellation is on by default when using a mic and one playback source. Noise reduction is optional. Both settings affect recognition only. Saved WAV files retain the original audio.
+
 ## Live translation (experimental)
 
 Turn on **Translate (Beta)** in the sidebar. Translations appear below the original by default. For parallel columns, choose **Settings → Original and translation → Side by side**. Choose automatic switching between Japanese and English or a fixed output language. PLaMo 3 Translate 0.8B produces drafts and 2B translates the final cues. For a fixed target, speech identified as already in that language keeps its original wording. An English sentence split across two consecutive cues by the same speaker may receive a single translation. TXT, SRT and dictation into other apps retain the source text.
@@ -55,6 +57,7 @@ To bundle the ASR, diarization and VAD weights, replace the build command with `
 | [llama.cpp b13360](https://github.com/ggml-org/llama.cpp/releases/tag/b13360) | Translation XPC service | `llama.framework` | MIT |
 | [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) · [paper](https://arxiv.org/abs/2612.19230) | Speech recognition (2B) | `Q8_0` GGUF | Apache-2.0 |
 | [NVIDIA Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) · [paper](https://arxiv.org/abs/2611.12246) | Speaker diarization (≤ 8 speakers/track) | `BF16` GGUF | OpenMDW-1.1 |
+| [SpeexDSP 1.2.1](https://github.com/xiph/speexdsp/tree/SpeexDSP-1.2.1) · [Valin, 2007](https://arxiv.org/abs/1602.08044) | Echo cancellation and noise suppression | Static library | [BSD](https://github.com/xiph/speexdsp/blob/SpeexDSP-1.2.1/COPYING) |
 | [Silero VAD v6.2](https://github.com/snakers4/silero-vad/tree/v6.2) | Frame-level VAD (32 ms) | `F32` GGUF | MIT |
 | [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) & `ggml` | Metal / CPU inference | `CTranscribe.framework` | MIT |
 
