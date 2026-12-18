@@ -23,6 +23,7 @@ codesign -d --entitlements - --xml "$service" > service.plist
 /usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox' service.plist | grep -x true
 if grep -q 'com.apple.security.network' service.plist; then exit 1; fi
 test -s "$app/Contents/Resources/Licenses/LICENSE-llama.txt"
+test -s "$app/Contents/Resources/Licenses/LICENSE-speexdsp.txt"
 test "$(lipo -archs "$app/Contents/MacOS/DownEcho")" = arm64
 test -z "$(find "$app" -iname '*.gguf' -print -quit)"
 version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"

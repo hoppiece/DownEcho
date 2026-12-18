@@ -72,6 +72,16 @@ final class Studio: ObservableObject {
             updateRecognition()
         }
     }
+    @Published var micOptions = MicrophoneOptions(
+        echo: UserDefaults.standard.object(forKey: "micEcho") as? Bool ?? true,
+        noise: UserDefaults.standard.bool(forKey: "micNoise")
+    ) {
+        didSet {
+            UserDefaults.standard.set(micOptions.echo, forKey: "micEcho")
+            UserDefaults.standard.set(micOptions.noise, forKey: "micNoise")
+            pipeline?.updateMicrophone(micOptions)
+        }
+    }
     @Published var clean = UserDefaults.standard.bool(forKey: "clean") {
         didSet {
             UserDefaults.standard.set(clean, forKey: "clean")
@@ -88,6 +98,9 @@ final class Studio: ObservableObject {
     @Published private(set) var commandReady = false
     @Published var diarize = true {
         didSet { updateRecognition() }
+    }
+    @Published var sideBySide = UserDefaults.standard.bool(forKey: "sideBySideTranslation") {
+        didSet { UserDefaults.standard.set(sideBySide, forKey: "sideBySideTranslation") }
     }
     @Published var absolute = false
     @Published var keepAudio = false
@@ -291,10 +304,10 @@ final class Studio: ObservableObject {
     var canToggle: Bool { modelsReady && (phase == .idle || phase == .live || phase == .reading) }
     var canReset: Bool { !busy && (!lines.isEmpty || statistics.elapsed > 0 || !recentDictation.isEmpty) }
 
-    private func indexLines() {
+    private func indexLines(from first: Int = 0) {
         index.rebuild(lines)
         singleClip = clips.count == 1 && lines.allSatisfy { $0.session == clips.first?.id }
-        changes.record(from: 0)
+        changes.record(from: first)
     }
 
     func launch() {
@@ -550,10 +563,10 @@ final class Studio: ObservableObject {
                     self.book = updatedBook
                     self.clips.append(clip)
                     self.lines.append(contentsOf: subtitles.rows)
-                    self.translation.submit(subtitles.rows, backfill: true)
+                    self.translation.sync(from: self.lines.count - subtitles.rows.count, backfill: true)
                     self.statistics.elapsed = origin + duration
                     self.statistics.speed = Performance()
-                    self.indexLines()
+                    self.indexLines(from: self.lines.count - subtitles.rows.count)
                     self.flash(L("字幕を読み込みました"))
                 }
             } catch {
@@ -618,13 +631,13 @@ final class Studio: ObservableObject {
     private func prepare(file: URL?) {
         let tracks: [Track] = file == nil ? self.tracks : [.file]
         let tag = diarize, lang = language
-        let ticket = marker, cleanMode = clean
+        let ticket = marker, cleanMode = clean, microphoneOptions = micOptions
         let folder = recording ? recordingFolder : nil
         loader.async { [self] in
             do {
                 let engine = try load()
                 let run = try Pipeline(directory: directory, decoder: engine, clean: cleanMode, tracks: tracks,
-                                       diarize: tag, language: lang, recordingFolder: folder) {
+                                       diarize: tag, language: lang, recordingFolder: folder, microphoneOptions: microphoneOptions) {
                     [weak self] event in
                     guard let self, self.marker == ticket else { return }
                     self.handle(event)
@@ -773,7 +786,7 @@ final class Studio: ObservableObject {
             }
             index.update(lines, batch: resolved, change: draftRows)
             changes.record(from: draftRows.changedFrom)
-            translation.submit(resolved, removed: draftRows.removed)
+            translation.sync(from: draftRows.changedFrom)
         case let .progress(fraction, seconds):
             statistics.progress = fraction
             statistics.elapsed = offset + seconds
@@ -808,9 +821,9 @@ final class Studio: ObservableObject {
         activity = nil
         pipeline = nil
         draftRows = DraftRows()
-        if !wantsInsertion {
-            translation.submit([], removed: lines.filter(\.preview).map(\.id))
+        if !wantsInsertion, let first = lines.firstIndex(where: \.preview) {
             lines.removeAll { $0.preview }
+            translation.sync(from: first)
         }
         if let url = mediaURL, !wasFile || (statistics.progress > 0 && !requestedStop) {
             let clip = MediaClip(id: marker, url: url, origin: offset, rows: lines)
@@ -818,7 +831,7 @@ final class Studio: ObservableObject {
             replay.select(clip)
             if recording { statistics.elapsed = max(statistics.elapsed, offset + replay.duration) }
         }
-        if !wantsInsertion { indexLines() }
+        if !wantsInsertion { indexLines(from: firstNew) }
         recording = false
         mediaURL = nil
         let hasNewText = wantsInsertion ? !dictation.text.isEmpty : lines.dropFirst(firstNew).contains { !$0.text.isEmpty }
@@ -871,8 +884,8 @@ final class Studio: ObservableObject {
                 reviews.removeAll { $0.id == drafts[i].id }
             }
         }
-        indexLines()
-        translation.submit(Array(lines[start..<(start + drafts.count)]))
+        indexLines(from: start)
+        translation.sync(from: start)
         unsavedSessions.insert(first.session)
     }
 

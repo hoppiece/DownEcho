@@ -91,7 +91,11 @@ extension Tests {
         let boundary = ja.count / 2
         feed(.mic, Array(ja[..<boundary]), at: 0)
         try run.prepareSwitch(removing: [], adding: [.system])()
-        feed(.mic, Array(ja[boundary...]), at: Double(boundary) / 16_000)
+        let cut = min(ja.count, boundary + 1500)
+        feed(.mic, Array(ja[boundary..<cut]), at: Double(boundary) / 16_000)
+        // Flush held audio while the current mic phrase is still open.
+        run.updateMicrophone(.init(echo: false))
+        feed(.mic, Array(ja[cut...]), at: Double(cut) / 16_000)
         let t1 = Double(ja.count) / 16000 + 0.5
         try run.prepareSwitch(removing: [.mic], adding: [])()
         feed(.system, en, at: t1)

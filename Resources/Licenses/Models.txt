@@ -26,3 +26,7 @@ Draft: https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/tree/437115d67f5
 Final: https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF/tree/784723518cc5a92bdca184a79b4b9934c9543b2d
 llama.cpp b13360 (MIT): https://github.com/ggml-org/llama.cpp/releases/tag/b13360
 See LICENSE-llama.txt.
+
+Microphone processing: SpeexDSP 1.2.1 (BSD), statically linked.
+https://github.com/xiph/speexdsp/tree/SpeexDSP-1.2.1
+See LICENSE-speexdsp.txt for the upstream license and file notices.

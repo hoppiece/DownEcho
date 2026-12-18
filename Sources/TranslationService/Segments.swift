@@ -8,6 +8,7 @@ extension TranslationTarget {
     func headers(for source: String, segmented: Bool) -> (String, String) {
         let lang = "<|plamo:key|>lang<|plamo:val|>"
         let input = "<|plamo:tag|>input"
+        let speech = "<|plamo:key|>style<|plamo:val|>speech"
         let output = "<|plamo:tag|>output"
         let msg = "<|plamo:msg|>"
         switch self {
@@ -19,9 +20,9 @@ extension TranslationTarget {
                 recognizer.processString(source)
                 if recognizer.dominantLanguage == .english { languages = "en/ja" }
             }
-            return (input + lang + languages + msg, output + msg)
+            return (input + lang + languages + speech + msg, output + msg)
         case .japanese, .english:
-            return (input + msg, output + lang + (self == .japanese ? "ja" : "en") + msg)
+            return (input + speech + msg, output + lang + (self == .japanese ? "ja" : "en") + msg)
         }
     }
 }

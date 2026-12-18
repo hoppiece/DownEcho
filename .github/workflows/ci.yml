@@ -113,9 +113,9 @@ jobs:
           ZIP を展開して **DownEcho.app** を「アプリケーション」に移動してください。
           Developer ID で署名し、Apple の公証を受けています。初回に確認後、Hugging Face から約 2.55 GB のモデルを取得します。文字起こしはオフラインで動作します。
 
-          **Experimental · Built with PLaMo**
+          **Built with PLaMo**
           Optional English ↔ Japanese translation uses PLaMo 3 Translate (0.8B drafts and 2B finals). Only downloaded after accepting [PFN’s terms](https://plamo.preferredai.jp/info/plamo-community-license-en).
-          日英のリアルタイム翻訳を試すには、サイドバーの「翻訳（実験的）」をオンにして[利用条件](https://plamo.preferredai.jp/info/plamo-community-license-ja)をご確認ください。追加のモデルは約2.38 GBです。
+          日英のリアルタイム翻訳を使うには、サイドバーの「翻訳」をオンにして[利用条件](https://plamo.preferredai.jp/info/plamo-community-license-ja)をご確認ください。追加のモデルは約2.38 GBです。
 
           [English](https://github.com/hoppiece/DownEcho/blob/$GITHUB_REF_NAME/README.md) · [日本語](https://github.com/hoppiece/DownEcho/blob/$GITHUB_REF_NAME/README.ja.md)
 

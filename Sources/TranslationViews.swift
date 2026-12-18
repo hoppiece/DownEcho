@@ -24,9 +24,10 @@ struct TranslationSwitch: View {
             Toggle(isOn: Binding(get: { translation.enabled }, set: { on in
                 if on { translation.prepare(enable: true) } else { translation.disable() }
             })) {
-                Text(L("翻訳（実験的）"))
+                Text(L("翻訳"))
             }
             .toggleStyle(.switch).controlSize(.small)
+            .accessibilityLabel(L("翻訳"))
             .disabled(!translation.canPresentSetup)
             if translation.enabled {
                 Picker(L("翻訳先"), selection: Binding(get: { translation.target }, set: translation.changeTarget)) {
@@ -43,21 +44,22 @@ struct TranslationSwitch: View {
     }
 }
 
-struct TranslationSettings: View {
-    @ObservedObject var translation: Translation
-    var body: some View {
-        Button(L("翻訳モデル…")) {
-            translation.prepare(enable: false)
-        }
-        .disabled(!translation.canPresentSetup)
-        .sheet(isPresented: $translation.settingsSetup) { TranslationSetup(translation: translation) }
-    }
+enum ModelSheetSize {
+    static let width: CGFloat = 544
+    static let height: CGFloat = 365
 }
 
-private struct TranslationSetup: View {
+struct TranslationSetup: View {
     @ObservedObject var translation: Translation
+    var fromSettings = false
     @Environment(\.dismiss) private var dismiss
     @State private var agreed = false
+
+    private func close() {
+        if translation.phase != .ready { translation.cancelSetup() }
+        if fromSettings { translation.settingsSetup = false }
+        else { dismiss() }
+    }
 
     private func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 
@@ -78,6 +80,9 @@ private struct TranslationSetup: View {
                 Text("\(size(translation.received)) / \(size(translation.size))").monospacedDigit()
             case .ready:
                 Label(L("ダウンロード済み"), systemImage: "checkmark.circle")
+                if fromSettings && !translation.enabled {
+                    Text(L("サイドバーの「翻訳」をオンにすると使えます。")).foregroundStyle(.secondary)
+                }
             default:
                 Text(L("Hugging Face から取得し、このMacで翻訳します。商用利用には条件があります。"))
                     .fixedSize(horizontal: false, vertical: true)
@@ -92,9 +97,9 @@ private struct TranslationSetup: View {
                 Text("Built with PLaMo").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 if translation.phase == .ready {
-                    Button(L("完了")) { dismiss() }.keyboardShortcut(.defaultAction)
+                    Button(fromSettings ? L("戻る") : L("完了")) { close() }.keyboardShortcut(.defaultAction)
                 } else {
-                    Button(L("キャンセル")) { translation.cancelSetup(); dismiss() }.keyboardShortcut(.cancelAction)
+                    Button(L("キャンセル")) { close() }.keyboardShortcut(.cancelAction)
                     if translation.phase == .consent || translation.phase == .failed {
                         Button(translation.size > 0 ? L("ダウンロード（%@）", size(translation.size)) : L("再試行")) {
                             translation.install()
@@ -103,7 +108,9 @@ private struct TranslationSetup: View {
                 }
             }
         }
-        .padding(24).frame(width: 450)
+        .padding(24)
+        .frame(width: fromSettings ? ModelSheetSize.width : 450)
+        .frame(minHeight: fromSettings ? ModelSheetSize.height : nil)
         .interactiveDismissDisabled(translation.phase != .ready)
         .onDisappear { if translation.phase != .ready { translation.cancelSetup() } }
     }

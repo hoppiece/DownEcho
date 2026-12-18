@@ -1,27 +1,35 @@
-# Audio processing in DownEcho
+# DownEcho Architecture
 
 [日本語](architecture.ja.md) · [Models and papers](../README.md#models-and-licenses)
 
-## Updating a draft without replaying audio to the diarizer
+## Streaming recognition and stateful diarization
 
-DownEcho converts the microphone and each playback source to separate 16 kHz mono streams. Silero VAD scores 32 ms frames. While a person is still speaking, each draft covers more audio than the last. The two models handle that growing window differently.
+DownEcho converts each microphone or playback input to a separate 16 kHz mono stream. **Silero VAD** scores 32 ms frames. A short buffer preceding speech detection protects the first consonant. In automatic language mode, the segmenter allows a longer pause after brief playback utterances so that the next word can provide context.
 
 ![Two drafts and a final pass over one utterance. Cohere starts at the beginning each time. Nemotron continues from the previous boundary.](images/streaming-en.png)
 
-**Cohere Transcribe 2** decodes the utterance from the beginning. Later words can change the spelling or punctuation of earlier ones. The inference queue keeps only the newest pending draft per track and gives final passes priority.
+**Cohere Transcribe 2** decodes each growing utterance from the beginning. Later words can change earlier spelling and punctuation. The [inference queue](../Sources/Pipeline.swift) retains only the latest pending draft per input and gives final passes priority.
 
-**Nemotron 3 Diarization** remembers speakers across updates on each track. Feeding it the entire window again would count the same voice several times. DownEcho advances the stream once through the samples guaranteed to survive a boundary change. It holds back any tail that might move into the next utterance. For audio files, the diarizer receives a continuous stream including silence. A transcript waits until speaker predictions cover its end time.
+**Nemotron 3 Diarization** maintains speaker state per input. Repeating a prefix would count the same voice several times. During live capture the diarizer receives new samples once. DownEcho holds back the tail that could move into the next utterance until the boundary is known.
 
-[Scheduling](../Sources/Pipeline.swift) · [Speaker state](../Sources/Speakers.swift)
+## Speaker echo in the microphone
 
-## Where to change speakers
+With a microphone and one playback source, [normalized cross-correlation](../Sources/PlaybackReference.swift) estimates their relative delay. A [SpeexDSP](https://www.speex.org/docs/manual/speex-manual/node7.html) filter adapts to the acoustic path using a [variable learning rate during double talk](https://arxiv.org/abs/1602.08044). During startup, a sparse fit approximates the direct sound and early reflections. DownEcho accepts this estimate only when little energy remains after subtraction.
 
-Word timestamps and speaker activity determine where to cut the original ASR string. When automatic language detection yields very few timestamps for a Japanese passage, a second pass with Japanese selected can supply finer timing. Only the timing is borrowed. Punctuation and characters without timestamps stay in the original text.
+The [microphone processor](../Sources/MicrophoneProcessing.swift) passes the residual to speech detection to reduce duplicate captions. Strong reflections can survive, and a quiet interjection can be attenuated. Optional noise reduction targets stationary noise and [sustained high tones](https://ftp.esat.kuleuven.be/pub/stadius/vanwaterschoot/reports/08-216.pdf). Recording retains the original signals.
 
-Switching speakers on every brief overlap can split a word in two. A Viterbi pass chooses a sequence of labels for the whole utterance. A change after a pause or a full stop costs less than a change mid-clause. This can absorb a short interjection into a longer turn. Sustained overlap can receive a joint label, but a single mixed track still produces one transcript.
+## Speaker boundaries and missing words
 
-## When a clause disappears
+[Speaker alignment](../Sources/Speakers.swift) combines Cohere word times with Nemotron activity intervals. A Viterbi pass assigns a sequence of labels across the utterance. Switching mid-clause costs more than switching after a pause or full stop. This reduces fragmented words but can absorb short acknowledgments into a longer turn. A mixed track can receive a joint speaker label during overlap, but it still yields one transcript.
 
-If a phrase persists across drafts and vanishes on the final pass, the [decoder](../Sources/Engine.swift) can split the audio near the disputed passage or a low-energy boundary. It compares the shorter decodes against both the original final text and the missing passage. Draft text is never spliced into the transcript.
+If a phrase persists across drafts and disappears on the final pass, the [decoder](../Sources/Engine.swift) can change the boundaries and retry shorter intervals. The earlier drafts guide the retry and the comparison of candidates. Their text is never spliced into the final transcript.
 
-Recording uses a common clock before speech segmentation. Grouping consecutive turns on screen preserves each cue’s original interval for [playback](../Sources/Recording.swift) and SRT export. Opening the audio and its matching SRT restores synchronization without running the models again.
+## Translation across turns
+
+**PLaMo 3 Translate** generates drafts with 0.8B and final translations with 2B. The [translation queue](../Sources/TranslationQueue.swift) prioritizes live speech over older subtitles. Both models receive up to three recent confirmed pairs from the same input and session. A preceding question about attendance, for example, gives the model a reason to translate “About thirty” as a headcount. Drafts and suspected gaps are excluded.
+
+The [translator](../Sources/TranslationService/Translator.swift) runs in a sandboxed XPC service. It rebuilds the prompt for each request, reserves room for the translation, and fits the most recent examples first.
+
+## Live scrolling and replay
+
+DownEcho groups consecutive turns by the same speaker for display. [Recording](../Sources/Recording.swift) and SRT export preserve each cue’s original interval. When a draft shrinks, the [transcript view](../Sources/Design.swift) temporarily leaves some of the freed space below the last line. The next update fills that space, reducing vertical motion while the reader follows the conversation.

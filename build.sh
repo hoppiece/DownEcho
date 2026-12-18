@@ -51,6 +51,11 @@ while read -r kind name sha url bytes; do
         \#*|"") continue ;;
         runtime) runtime="$WORK/$name"; fetch "$runtime" "$sha" "$url" ;;
         translation-runtime) llama="$WORK/$name"; fetch "$llama" "$sha" "$url" ;;
+        audio-runtime)
+            if [[ "$MODE" != translation ]]; then
+                audio="$WORK/$name"
+                fetch "$audio" "$sha" "$url"
+            fi ;;
         model)
             if [[ "$MODE" == app || "$MODE" == test ]]; then
                 fetch "$WORK/models/$name" "$sha" "$url"
@@ -84,6 +89,10 @@ fi
 compileSwift() {
     xcrun swiftc "${FLAGS[@]}" "$@"
 }
+if [[ "$MODE" != translation ]]; then
+    bash Scripts/build-audio.sh "$audio" "$temp/dsp"
+    FLAGS+=(-I "$temp/dsp/include")
+fi
 plutil -lint Info.plist Resources/{ja,en}.lproj/{Localizable,InfoPlist}.strings
 if [[ "$MODE" == unit || "$MODE" == test ]]; then
     compileSwift -F "$FW" -typecheck Sources/*.swift
@@ -91,7 +100,7 @@ if [[ "$MODE" == unit || "$MODE" == test ]]; then
     optimization="-Onone"
     if [[ "$MODE" == test ]]; then optimization="-O"; fi
     compileSwift "$optimization" -F "$FW" -framework CTranscribe -Xlinker -rpath -Xlinker "$FW" \
-        Sources/{Problem,Localization,Models,TranslationModels,TranslationProtocol,TranslationQueue,Capture,Engine,Speakers,Pipeline,TranscriptLayout,Recording,Subtitles,Dictation}.swift Tests/*.swift -o "$temp/tests"
+        Sources/{Problem,Localization,Models,TranslationModels,TranslationProtocol,TranslationQueue,Capture,Engine,PlaybackReference,MicrophoneProcessing,Speakers,Pipeline,TranscriptLayout,Recording,Subtitles,Dictation}.swift Tests/*.swift "$temp/dsp/libspeexdsp.a" -o "$temp/tests"
     if [[ "$MODE" == unit ]]; then
         "$temp/tests" --unit
     else
@@ -130,7 +139,7 @@ if [[ "$MODE" == translation ]]; then
     exit 0
 fi
 compileSwift -O -whole-module-optimization -F "$FW" -framework CTranscribe \
-    -Xlinker -rpath -Xlinker @executable_path/../Frameworks Sources/*.swift -o "$bundle/Contents/MacOS/DownEcho"
+    -Xlinker -rpath -Xlinker @executable_path/../Frameworks Sources/*.swift "$temp/dsp/libspeexdsp.a" -o "$bundle/Contents/MacOS/DownEcho"
 compileSwift Icon.swift -o "$temp/icon"
 "$temp/icon" "$temp/DownEcho.iconset"
 iconutil -c icns "$temp/DownEcho.iconset" -o "$resources/DownEcho.icns"
@@ -143,6 +152,7 @@ for name in LICENSE-Apache-2 LICENSE-ggml LICENSE-nemotron LICENSE-silero \
             LICENSE-transcribe LICENSE-llama Models NOTICE-nemotron NOTICE-silero; do
     cp "Resources/Licenses/$name.txt" "$resources/Licenses/"
 done
+cp "$temp/dsp/LICENSE-speexdsp.txt" "$resources/Licenses/LICENSE-speexdsp.txt"
 cp LICENSE NOTICE "$resources/"
 ditto "$FW/CTranscribe.framework" "$bundle/Contents/Frameworks/CTranscribe.framework"
 if [[ "$MODE" == distribution ]]; then

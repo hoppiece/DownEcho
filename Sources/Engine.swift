@@ -313,8 +313,8 @@ final class Decoder {
         var alignment = timing ? words() : []
         // Auto may group an entire Japanese sentence into one word. Recover
         // token boundaries for speaker turns, keeping the original text.
-        if refineTiming && !incomplete && timing && language == .auto && alignment.count < 5 && text.count >= 6 &&
-            text.unicodeScalars.contains(where: { (0x3041...0x3096).contains($0.value) || (0x30a1...0x30fa).contains($0.value) }),
+        if refineTiming && !incomplete && timing && language == .auto &&
+            TimedWord.needsRefinement(alignment, text: text),
             let detail = try? decode(pcm, clean: clean, language: .ja, timing: true, splitsLeft: 0) {
             alignment = TimedWord.refine(alignment, text: text, detail: detail)
         }
@@ -382,6 +382,10 @@ final class Segmenter {
         static let nextPreRoll = 8
 
         static func pauseFrames(track: Track, joinShort: Bool, buffered: Int, quiet: Int) -> Int {
+            // A brief hesitation can isolate a word from the question it
+            // completes. Give only very short auto-language playback a
+            // wider window. Previews and microphone latency stay unchanged.
+            if joinShort && track.isPlayback && buffered - quiet <= 64 { return 58 }
             if joinShort && buffered - quiet < 125 { return 38 }
             if buffered >= 260 { return 9 }
             return track == .mic ? 19 : 24

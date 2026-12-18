@@ -216,6 +216,7 @@
 "設定（⌘,）" = "Settings (⌘,)";
 "話者 %@" = "Speaker %@";
 "話者不明" = "Unknown speaker";
+"話者の識別" = "Speaker diarization";
 "話者分離" = "Identify speakers";
 "話者分離に失敗しました" = "Speaker identification failed";
 "話者分離のみ停止しました。%@" = "Speaker identification stopped. Transcription continues. %@";
@@ -315,9 +316,18 @@
 "うち翻訳プロセス（直近）" = "Translation (last sample)";
 "メモリフットプリント（本体）" = "Main app footprint";
 "日英自動" = "Japanese ↔ English";
-"翻訳（実験的）" = "Translate (Beta)";
+"翻訳" = "Translate";
 "翻訳先" = "Translate to";
-"翻訳モデル…" = "Translation Models…";
+"原文と訳文" = "Original and translation";
+"上下" = "Stacked";
+"左右" = "Side by side";
+"翻訳モデル" = "Translation";
+"詳細とライセンス…" = "Details and License…";
+"利用条件と入手…" = "License and Download…";
+"マイクと再生元 1 つを選ぶと有効になります。" = "Requires a microphone and one playback source.";
+"サイドバーで翻訳をオンにすると反映されます。" = "This layout applies when Translate is on in the sidebar.";
+"サイドバーの「翻訳」をオンにすると使えます。" = "Turn on Translate in the sidebar to start translating.";
+"翻訳モデルと利用条件を確認します。" = "Review translation models and license terms.";
 "途中の翻訳" = "Drafts";
 "確定した翻訳" = "Final translations";
 "PLaMo コミュニティライセンス ↗" = "PLaMo Community License ↗";
@@ -327,3 +337,7 @@
 "ダウンロード（%@）" = "Download (%@)";
 "翻訳サービスに接続できません。翻訳を再度オンにしてください。" = "Translation service unavailable. Turn translation on again.";
 "翻訳できない発話がありました。" = "Some passages could not be translated.";
+"スピーカー音の回り込みを抑える" = "Reduce speaker echo";
+"マイクと再生元を1つずつ使うときに、認識用のマイク音声から再生音を引きます。" = "Remove playback from microphone input for recognition when using a mic and one playback source.";
+"マイクの雑音を抑える" = "Reduce microphone noise";
+"一定の雑音や持続する高い音を抑えます。録音ファイルは変わりません。" = "Reduce steady noise and sustained high tones. Saved audio is unchanged.";

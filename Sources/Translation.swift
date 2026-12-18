@@ -23,6 +23,7 @@ final class Translation: ObservableObject {
     private var operation: Task<Void, Never>?
     private var generation = UUID()
     private var connection: NSXPCConnection?
+    private var plan = TranslationPlan()
     private var queue = TranslationQueue()
     private var activate = false
     private weak var studio: Studio?
@@ -143,10 +144,11 @@ final class Translation: ObservableObject {
 
     func restart() {
         reset()
-        if enabled { submit(studio?.lines ?? [], backfill: true) }
+        if enabled { sync(from: 0, backfill: true) }
     }
 
     func reset() {
+        plan = TranslationPlan()
         queue = TranslationQueue()
         if enabled {
             // Retain both warm models across language changes and new documents.
@@ -162,19 +164,30 @@ final class Translation: ObservableObject {
         changes.record(nil)
     }
 
-    func submit(_ rows: [Line], removed: [UUID] = [], backfill: Bool = false) {
-        guard enabled else { return }
-        var clear = Set(removed + rows.map(\.id))
-        for row in rows {
-            // Keep a compatible provisional translation visible until the
-            // updated draft or final arrives. Never reuse it after an edit.
-            if let last = results[row.id], last.draft, row.text.hasPrefix(last.source) {
-                clear.remove(row.id)
+    func sync(from change: Int, backfill: Bool = false) {
+        guard enabled, let studio else { return }
+        let delta = plan.update(studio.lines, from: change)
+        var jobs = [Line]()
+        var removed = delta.removed
+        var dirty = Set<UUID>()
+        for id in removed where results.removeValue(forKey: id) != nil { dirty.insert(id) }
+        for row in delta.changed {
+            if target.preserves(row.text) {
+                // Also invalidate any in-flight draft in the opposite language.
+                removed.append(row.id)
+                results[row.id] = TranslationResult(source: row.text, text: row.text, draft: row.preview)
+                dirty.insert(row.id)
+                continue
+            }
+            jobs.append(row)
+            if let last = results[row.id], !row.text.hasPrefix(last.source) || !last.draft || last.text == last.source {
+                results[row.id] = nil
+                dirty.insert(row.id)
             }
         }
-        for id in clear where results.removeValue(forKey: id) != nil { changes.record(id) }
+        if !dirty.isEmpty { changes.record(batch: dirty) }
         let wasBusy = queue.active != nil
-        queue.enqueue(rows, target: target, removed: removed, backfill: backfill)
+        queue.enqueue(jobs, target: target, removed: removed, backfill: backfill)
         if wasBusy && queue.active == nil {
             (connection?.remoteObjectProxy as? TranslationService)?.cancel()
         }
@@ -198,7 +211,9 @@ final class Translation: ObservableObject {
                 self.error = L("翻訳サービスに接続できません。翻訳を再度オンにしてください。")
             }
         } as! TranslationService
-        proxy.translate(job.text, target: job.target.rawValue, draft: job.draft,
+        let pairs = job.context(in: plan.inputs, results: results)
+        let context = (try? JSONEncoder().encode(pairs)) ?? Data("[]".utf8)
+        proxy.translate(job.text, target: job.target.rawValue, draft: job.draft, context: context,
                         weights: job.draft ? weights.draft : weights.final) { [weak self] output, bytes in
             DispatchQueue.main.async {
                 guard let self, self.queue.finish(job) else { return }
