@@ -45,4 +45,16 @@ observed result. A count of speaker changes alone cannot establish accuracy.
 When updating a dependency, verify its origin, revision and SHA-256,
 review its license, update `Dependencies.lock` and `Resources/Licenses/`,
 and run the full test suite. Never commit downloaded weights or frameworks.
-Keep the tuning notes in sync with changes to thresholds and presets.
+Update the [architecture notes](docs/architecture.md) when the pipeline changes.
+
+## Local builds
+
+The second argument to `build.sh` sets the cache and build directory. In
+`app` mode the optional third argument sets the destination, which must end
+in `DownEcho.app`. Quit the existing copy before replacing it.
+
+The build uses ad hoc signing by default. Rebuilding can invalidate macOS
+permission grants. Set `DOWNECHO_SIGN_IDENTITY` to a local signing identity
+name or hash to keep a consistent identity. The script does not request a
+secure timestamp or notarization. If Accessibility lists an older build,
+remove it and add the running copy using **Show This Copy of DownEcho in Finder**.

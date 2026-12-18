@@ -1,59 +1,38 @@
-# DownEcho
+# <img src="docs/images/icon.png" width="44" alt=""> DownEcho
 
-DownEcho は Apple Silicon 搭載の Mac で動く日本語・英語対応の音声入力・文字起こしアプリです。マイク、Mac の再生音、選んだアプリの音声、音声ファイルを扱います。認識と話者判定は Mac 内で実行します。
+[日本語](README.ja.md) · [How it works](docs/architecture.md) · [Contributing](CONTRIBUTING.md)
 
-- 入力欄で ⌘ を2回押して音声入力を開始し、同じ操作で停止します。
-- マイクと通話アプリの音声を別々に認識できます。話者名はクリックして変更できます。
-- 同じ話者の発言は画面上でまとめて表示します。編集・再生位置の強調・字幕の保存には元の区間を使います。
-- 必要なときだけ録音し、発話をクリックして再生できます。音声と SRT を一緒に開くと再認識せずに字幕を復元できます。
-- 日本語・英語の固定と自動言語判定に対応し、字幕を SRT、時刻付き本文を TXT で保存できます。
+DownEcho transcribes microphone input, Mac audio and audio files on Apple silicon. It runs speech recognition and speaker diarization locally. The interface is available in English and Japanese.
 
-[English guide](docs/Guide.en.md) · [操作ガイド](docs/Guide.ja.md) · [モデル設定と制約](docs/Model-Tuning.md) · [開発とテスト](CONTRIBUTING.md)
+![A sample conversation. Drafts become speaker turns, then the selected passage is highlighted during replay.](docs/images/demo-en.gif)
 
-起動時の入力は「マイク ＋ Mac」です。⌘ を2回押す音声入力はマイクのみを使います。表示言語は「設定」→「アプリの言語」、認識する言語はサイドバーの「音声言語」で選びます。
+## Build
 
-## ビルド
-
-Apple Silicon、macOS 15 以降、Swift 6 を含む Xcode または Command Line Tools が必要です。リポジトリのルートで実行します。
+Requires macOS 15 or later and Xcode or Command Line Tools with Swift 6. From the repository root, run
 
 ```sh
 ./build.sh
 open .build/DownEcho.app
 ```
 
-初回は GitHub から推論ライブラリ、Hugging Face から合計約 2.4 GiB のモデルを取得します。取得元、バージョン、SHA-256 は [Dependencies.lock](Dependencies.lock) に固定しています。キャッシュが揃えばオフラインでビルドできます。検証に失敗した場合はキャッシュ中の該当ファイルを確認してください。ハッシュの異なるファイルは使いません。
+The first build downloads the runtime and about 2.4 GiB of model weights. The script checks [pinned SHA-256 hashes](Dependencies.lock). The app can then run offline.
 
-標準ではローカル用のアドホック署名を使います。起動中のアプリを終了してから更新してください。再ビルドのたびに macOS の許可が外れることがあります。コード署名用の証明書がある場合は、ビルド時に環境変数 `DOWNECHO_SIGN_IDENTITY` にその名前またはハッシュを指定できます。同じ署名IDとアプリIDを継続して使うと、macOS が更新前後のアプリを識別しやすくなります。タイムスタンプの取得と公証は行いません。
+## Use
 
-## 最初の使用
+- **Live audio** — Choose a source and press **Start** or ⌃⌥Space. Switch sources during capture. For individual apps, choose **Audio source** and click **Done**. Muting a call leaves DownEcho’s microphone active.
+- **Dictation** — Focus a text field in another app. Tap the same ⌘ key twice to start and twice to stop. This uses only the microphone and needs Accessibility access. Text passes through the clipboard.
+- **Files and replay** — Open audio with ⌘O. For live sessions, enable **Save audio** before starting if you want a WAV. Click a speaker name to rename it or a play button to hear the passage.
+- **Export** — Save text or SRT subtitles before quitting. For synced replay, open the audio and its SRT together. With multiple recordings, use **Save Subtitles for This Audio** for each one.
 
-使う機能に応じて、macOS の「プライバシーとセキュリティ」で許可します。
+macOS requests microphone and system audio access as needed. DownEcho does not upload audio or transcripts. Check the settings of clipboard managers and synced folders before handling sensitive material.
 
-| 機能 | 必要な許可 |
-| --- | --- |
-| 音声ファイルの認識・字幕の復元 | マイク、システム音声、アクセシビリティの許可は不要 |
-| マイクの認識 | マイク |
-| Mac またはアプリの再生音 | システムオーディオ録音 |
-| ⌘ を2回押して他のアプリに音声入力 | マイクとアクセシビリティ |
+## Models and licenses
 
-録音の保存は起動時にオフです。オンにすると、アプリを終了するかオフに戻すまで、新規文書でも録音を保存します。⌘ を2回押した音声入力は録音や会議の文書に含めず、直近の確定文をメモリに保持します。「音声」メニューでコピーまたは消去できます。音声入力は確定した文を一時的にクリップボードに置き、入力先へ貼り付けます。保存先の同期設定、入力先アプリ、クリップボード管理ツールによっては内容が外部に送られます。会議を録音する際は参加者と扱いを確認してください。
-
-## 開発
-
-```sh
-./build.sh unit  # アプリ全体の型検査とモデル不要のテスト
-./build.sh test  # macOS の合成音声と実モデルを使う統合テスト
-```
-
-第2引数でビルド用ディレクトリを変更できます。`app` の第3引数には出力先の `DownEcho.app` を指定できます。詳細は [CONTRIBUTING.md](CONTRIBUTING.md) を参照してください。
-
-## ライセンス
-
-DownEcho 本体は [Apache-2.0](LICENSE) です。推論ライブラリとモデルには個別のライセンスが適用されます。リポジトリにモデルの重みや推論バイナリは含まれません。ビルド時にアプリに同梱する [出典・ライセンス・変更の表示](Resources/Licenses/Models.txt) を確認してください。
-
-| 依存関係 | 形式 | ライセンス |
+| Component | Role | License |
 | --- | --- | --- |
-| [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) | 2B、Q8_0 GGUF | Apache-2.0 |
-| [Silero VAD](https://github.com/snakers4/silero-vad) | v6.2、F32 GGUF | MIT |
-| [NVIDIA Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) | BF16 GGUF | OpenMDW-1.1 |
-| [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) と ggml | v0.6.0 XCFramework | MIT |
+| [Silero VAD v6.2](https://github.com/snakers4/silero-vad/tree/v6.2) | Speech detection | MIT |
+| [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) · [paper](https://arxiv.org/abs/2612.19230) | Speech recognition, 2B Q8_0 | Apache-2.0 |
+| [NVIDIA Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) · [paper](https://arxiv.org/abs/2611.12246) | Speaker activity, BF16 | OpenMDW-1.1 |
+| [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) and ggml | Inference | MIT |
+
+DownEcho is licensed under [Apache-2.0](LICENSE). See [third-party notices](Resources/Licenses/Models.txt) for the GGUF conversions and bundled dependencies.
