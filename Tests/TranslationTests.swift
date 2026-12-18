@@ -6,6 +6,7 @@ extension Tests {
             Line(id: id, track: .mic, start: 0, end: 1, text: text, preview: draft)
         }
         try checkTranslationContext()
+        try checkTranslationPlan()
         var queue = TranslationQueue()
         let a = row("tomorrow", draft: true)
         let b = row("tomorrow morning", draft: true, id: a.id)
@@ -78,6 +79,59 @@ extension Tests {
                 item.source.pathComponents[4].count == 40
         }, "both PLaMo revisions are pinned, bound to consent and absent from first-run weights")
         try require(Transcript.render([a, c]) == c.text, "translation leaves the original transcript and draft filtering intact")
+    }
+
+    private static func checkTranslationPlan() throws {
+        let ja = TranslationTarget.japanese, en = TranslationTarget.english
+        try require(ja.preserves("はい。") && ja.preserves("我々のAPIは3つあります。") &&
+                    !ja.preserves("はい。Can you hear me?") && !ja.preserves("今日は。I") &&
+                    !ja.preserves("API") && !ja.preserves("日本語で。YES PLEASE") &&
+                    !ja.preserves("日本語と한국어") && !TranslationTarget.automatic.preserves("はい。") &&
+                    en.preserves("We're on version 2.") && !en.preserves("Yes. すみません") &&
+                    !en.preserves("東京") && !en.preserves("..."), "preserve clear fixed-language cues only")
+        let a = Line(id: UUID(), track: .system, start: 0, end: 2, text: "The box does not.",
+                     preview: false, speakers: [1])
+        var b = Line(id: UUID(), track: .system, start: 2.3, end: 4, text: "contain paper.",
+                     preview: true, speakers: [1], session: a.session)
+        var plan = TranslationPlan()
+        _ = plan.update([a], from: 0)
+        let drafts = plan.update([a,b], from: 1)
+        try require(drafts.changed == [b] && plan.inputs == [a,b], "drafts never replace the preceding confirmed translation")
+        b.preview = false
+        let joined = plan.update([a,b], from: 1)
+        try require(joined.changed.map(\.text) == ["The box does not contain paper."] &&
+                    joined.removed == [b.id] && plan.inputs.first?.id == a.id &&
+                    a.text.hasSuffix(".") && b.text == "contain paper.", "unite an English negation only in the translation input")
+        let next = Line(id: UUID(), track: a.track, start: 6, end: 8, text: "Okay.", preview: false, session: a.session)
+        let result = TranslationResult(source: plan.inputs[0].text, text: "紙は入っていません。", draft: false)
+        let job = TranslationJob(next, target: .japanese, backfill: false)
+        try require(job.context(in: plan.inputs, results: [a.id:result]).map(\.source) == [result.source] &&
+                    job.context(in: [a], results: [a.id:TranslationResult(source:a.text,text:a.text,draft:false)]).isEmpty,
+                    "joined inputs count once in context and pass-through text never acts as a translation example")
+        let extra = Line(id: UUID(), track: .mic, start: 2.1, end: 3, text: "Okay.", preview: false, session: a.session)
+        let split = plan.update([a,extra,b], from: 1)
+        try require(split.changed == [a,extra,b] && plan.inputs == [a,extra,b], "an interleaved input restores both translations")
+        _ = plan.update([a,b], from: 1)
+        b.text = "contain glass."
+        let edited = plan.update([a,b], from: 1)
+        try require(edited.changed.first?.text == "The box does not contain glass." && plan.inputs.count == 1,
+                    "editing the tail invalidates the whole translation")
+        var test = b
+        test.speakers = [2]
+        var other = b
+        other.session = UUID()
+        var warning = b
+        warning.incomplete = true
+        var language = b
+        language.text = "はい。"
+        let late = Line(id: UUID(), track: a.track, start: 4, end: 5, text: "contain glass.", preview: false,
+                        speakers: a.speakers, session: a.session)
+        for candidate in [test, other, warning, language, late] {
+            _ = plan.update([a,candidate], from: 1)
+            try require(plan.inputs == [a,candidate], "no bridge across a speaker, session, warning, language or long pause")
+        }
+        _ = plan.update([], from: 0)
+        try require(plan.inputs.isEmpty, "empty translation plan after clearing cues")
     }
 
     private static func checkTranslationContext() throws {

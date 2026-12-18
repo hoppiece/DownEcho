@@ -553,7 +553,7 @@ final class Studio: ObservableObject {
                     self.book = updatedBook
                     self.clips.append(clip)
                     self.lines.append(contentsOf: subtitles.rows)
-                    self.translation.submit(subtitles.rows, backfill: true)
+                    self.translation.sync(from: self.lines.count - subtitles.rows.count, backfill: true)
                     self.statistics.elapsed = origin + duration
                     self.statistics.speed = Performance()
                     self.indexLines()
@@ -776,7 +776,7 @@ final class Studio: ObservableObject {
             }
             index.update(lines, batch: resolved, change: draftRows)
             changes.record(from: draftRows.changedFrom)
-            translation.submit(resolved, removed: draftRows.removed)
+            translation.sync(from: draftRows.changedFrom)
         case let .progress(fraction, seconds):
             statistics.progress = fraction
             statistics.elapsed = offset + seconds
@@ -811,9 +811,9 @@ final class Studio: ObservableObject {
         activity = nil
         pipeline = nil
         draftRows = DraftRows()
-        if !wantsInsertion {
-            translation.submit([], removed: lines.filter(\.preview).map(\.id))
+        if !wantsInsertion, let first = lines.firstIndex(where: \.preview) {
             lines.removeAll { $0.preview }
+            translation.sync(from: first)
         }
         if let url = mediaURL, !wasFile || (statistics.progress > 0 && !requestedStop) {
             let clip = MediaClip(id: marker, url: url, origin: offset, rows: lines)
@@ -875,7 +875,7 @@ final class Studio: ObservableObject {
             }
         }
         indexLines()
-        translation.submit(Array(lines[start..<(start + drafts.count)]))
+        translation.sync(from: start)
         unsavedSessions.insert(first.session)
     }
 

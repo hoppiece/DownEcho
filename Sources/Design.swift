@@ -154,6 +154,7 @@ private enum RowStyle {
         var first = true
         for line in block.lines {
             guard let result = translations[line.id] else { continue }
+            if !split && result.text == result.source { continue }
             let value = result.text
             var style = provisional
             style[.font] = split ? font : NSFont.systemFont(ofSize: 14)
