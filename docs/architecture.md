@@ -14,6 +14,8 @@ DownEcho converts the microphone and each playback source to separate 16 kHz mon
 
 [Scheduling](../Sources/Pipeline.swift) · [Speaker state](../Sources/Speakers.swift)
 
+With one playback source and a microphone, DownEcho keeps up to 20 seconds of [playback audio](../Sources/PlaybackReference.swift) in memory. It estimates the delay and checks the waveform and its first difference across active windows. Only close matches suppress the microphone cue. The recording uses the original audio. Reverberation can leave duplicates, and quiet speech masked by playback can be missed.
+
 ## Where to change speakers
 
 Word timestamps and speaker activity determine where to cut the original ASR string. When automatic language detection yields very few timestamps for a Japanese passage, a second pass with Japanese selected can supply finer timing. Only the timing is borrowed. Punctuation and characters without timestamps stay in the original text.
@@ -28,4 +30,4 @@ Recording uses a common clock before speech segmentation. Grouping consecutive t
 
 ## Translation across turns
 
-The 0.8B draft and 2B final models receive up to three confirmed source–translation pairs from the same session and input. [DownEcho selects the pairs](../Sources/TranslationQueue.swift) at dispatch time in transcript order. Unresolved drafts and flagged gaps stay out. The XPC service builds a PFML3 speech prompt for each request and drops older examples before reducing space for the current translation. For automatic switching, the current source language comes first in every pair.
+The 0.8B draft and 2B final models receive up to three confirmed source–translation pairs from the same session and input. [DownEcho selects the pairs](../Sources/TranslationQueue.swift) at dispatch time in transcript order. Unresolved drafts, flagged gaps and unchanged text stay out. The XPC service builds a PFML3 speech prompt for each request and drops older examples before reducing space for the current translation. For automatic switching, the current source language comes first in every pair.

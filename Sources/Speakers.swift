@@ -7,6 +7,19 @@ struct TimedWord {
     let end: Int
     var characterOffset: Int? = nil
 
+    // Many well-timed English words can conceal a Japanese sentence
+    // packed into one timestamp. Check the individual spans as well.
+    static func needsRefinement(_ words: [Self], text: String) -> Bool {
+        func containsKana(_ value: String) -> Bool {
+            value.unicodeScalars.contains {
+                (0x3041...0x3096).contains($0.value) || (0x30a1...0x30fa).contains($0.value)
+            }
+        }
+        guard text.count >= 6 else { return false }
+        if words.count < 5 { return containsKana(text) }
+        return words.contains { $0.end - $0.start >= 1000 && $0.text.count >= 6 && containsKana($0.text) }
+    }
+
     // An auto-language pass can yield one timestamp for a whole Japanese
     // conversation. Keep its exact transcript. Borrow only timing anchors
     // backed by matching characters in the second pass, in order. Using
@@ -138,6 +151,8 @@ final class Nemotron {
     func identify(_ pcm: [Float], track: Track) throws -> [Turn] {
         try identify(Phrase(track: track, start: 0, samples: pcm))
     }
+
+    func hasPreview(for phrase: Phrase) -> Bool { prefixes[phrase.track]?.id == phrase.id }
 
     func identify(_ phrase: Phrase) throws -> [Turn] {
         let track = phrase.track, pcm = phrase.samples

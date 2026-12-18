@@ -65,9 +65,23 @@ struct Tests {
         try checkInvariants()
         try checkModels()
         try checkTranslation()
+        try checkPlaybackReference()
+        let englishWords = ["We", "will", "start", "at", "ten."].enumerated().map { i, text in
+            TimedWord(text: text, start: 3200 + i * 300, end: 3500 + i * 300)
+        }
+        let sentence = TimedWord(text: "始めましょう。", start: 0, end: 3200)
+        let name = TimedWord(text: "きょう", start: 0, end: 300)
+        try require(TimedWord.needsRefinement([sentence] + englishWords, text: "始めましょう。We will start at ten.") &&
+                    !TimedWord.needsRefinement(englishWords, text: "We will start at ten.") &&
+                    !TimedWord.needsRefinement([name] + englishWords, text: "きょう We will start at ten."),
+                    "well-timed English words cannot mask a collapsed Japanese timestamp")
         try checkLiveSettings()
         try checkInputSwitch()
         let pause = Segmenter.Endpoint.pauseFrames
+        try require(pause(.system, true, 110, 46) == 58 &&
+                    pause(.app(id: "test", name: "Test"), true, 111, 46) == 38 &&
+                    pause(.system, false, 63, 12) == 24 && pause(.mic, false, 60, 10) == 19,
+                    "only very short auto-language playback gets the extended pause")
         try require(pause(.mic, false, 75, 10) == 19 && pause(.system, false, 75, 10) == 24 &&
                     pause(.file, true, 140, 16) == 38 && pause(.file, true, 140, 15) == 24 &&
                     pause(.system, true, 260, 8) == 9, "endpoint policy for dictation, short replies and long speech")
@@ -801,6 +815,17 @@ struct Tests {
                 try require(recordings.count == 1 && abs(Int(written) - samples.count) < 320,
                             "live capture saves resampled input including short converter tail")
                 try require(!tagged.contains(.system), "diarization off produces no speaker labels")
+                tracks.removeAll()
+                done = false
+                let meeting = try Pipeline(directory: root, decoder: engine, clean: false, tracks: [.system, .mic],
+                                           diarize: true, callback: observe)
+                meeting.startClock()
+                let end = ProcessInfo.processInfo.systemUptime + Double(file.length) / file.processingFormat.sampleRate
+                meeting.receive(.system, buffer: mono, uptime: end)
+                meeting.receive(.mic, buffer: mono, uptime: end + 0.05)
+                meeting.stop()
+                try wait()
+                try require(tracks == [.system], "identical delayed mic playback appears only once in a meeting")
             }
         }
     }

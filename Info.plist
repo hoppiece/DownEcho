@@ -8,7 +8,7 @@
     <key>CFBundleExecutable</key><string>DownEcho</string>
     <key>CFBundleIconFile</key><string>DownEcho.icns</string>
     <key>CFBundleShortVersionString</key><string>1.1.0</string>
-    <key>CFBundleVersion</key><string>18</string>
+    <key>CFBundleVersion</key><string>19</string>
     <key>CFBundleDevelopmentRegion</key><string>ja</string>
     <key>CFBundleLocalizations</key><array><string>ja</string><string>en</string></array>
     <key>CFBundlePackageType</key><string>APPL</string>
