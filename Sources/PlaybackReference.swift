@@ -1,109 +1,141 @@
 import Accelerate
 import Foundation
 
-// Signal queue only. Compare the two original inputs, never the mono WAV.
-// A coincident timestamp or a similar transcript is not evidence of leakage.
+// A tap and a microphone have different device and callback delays. Pin
+// their correspondence on speech, then let the adaptive filter track the
+// acoustic path. All offsets here are in the signal queue's 16 kHz clock.
 final class PlaybackReference {
-    private static let rate = 16_000
-    private static let window = 1024
     private var pcm = [Float]()
     private var origin = 0
+    private(set) var lag: Int?
 
-    // A single reference is meaningful for system audio or one selected app.
-    // Recreate it on a route change so no samples cross an input boundary.
-    static func forInputs(_ tracks: Set<Track>) -> PlaybackReference? {
-        tracks.count == 2 && tracks.contains(.mic) && tracks.contains(where: \.isPlayback)
-            ? PlaybackReference() : nil
+    func reset() {
+        pcm.removeAll(keepingCapacity: true)
+        lag = nil
     }
 
-    func append(_ samples: [Float], at time: Double) {
-        let start = Int((time * Double(Self.rate)).rounded())
-        if abs(start - origin - pcm.count) > 1 {
-            pcm.removeAll(keepingCapacity: true)
+    func append(_ samples: [Float], at start: Int) {
+        guard !samples.isEmpty else { return }
+        if pcm.isEmpty || abs(start - origin - pcm.count) > 1 {
+            reset()
             origin = start
         }
         pcm += samples
-        // Longest live segment is under 15 s. Trim in blocks, not on every callback.
-        if pcm.count > 20 * Self.rate {
-            let trim = pcm.count - 17 * Self.rate
+        // Keep the complete latest callback when Core Audio batches
+        // several seconds before the paired mic callback. Bound even this
+        // case to one segment plus the alignment history.
+        let history = 32_000 + min(samples.count, 16 * 16_000)
+        if pcm.count > history + 16_000 {
+            let trim = pcm.count - history
             pcm.removeFirst(trim)
             origin += trim
         }
     }
 
-    // Find the acoustic delay on the strongest 64 ms. Allow either callback
-    // to arrive first. Verify the same delay throughout the microphone phrase,
-    // keeping the entire phrase if any active window fails the match.
-    func matches(_ phrase: Phrase) -> Bool {
-        let n = Self.window
-        let mic = phrase.samples
-        guard phrase.track == .mic, mic.count >= 5 * n, pcm.count >= n else { return false }
-        let start = Int((phrase.start * Double(Self.rate)).rounded()) - origin
-        guard start >= -Self.rate / 3, start + mic.count <= pcm.count + Self.rate / 3 else { return false }
-
-        var blocks = [(offset: Int, power: Float)]()
+    // Positive delay means the microphone trails the tap. Negative delays
+    // are possible when the tap's first callback arrived later.
+    func align(_ mic: [Float], at start: Int) -> Bool {
+        let n = 1024
+        guard mic.count >= n, pcm.count >= n else { return false }
+        var peak: Float = 0
+        var index = 0
         for i in stride(from: 0, through: mic.count - n, by: n / 2) {
             let power = vDSP.sumOfSquares(mic[i..<i+n])
-            blocks.append((i, power))
+            if power > peak { peak = power; index = i }
         }
-        guard let peak = blocks.max(by: { $0.power < $1.power }), peak.power > 1e-7 else { return false }
-        let at = start + peak.offset
-        let low = max(0, at - Self.rate / 4), high = min(pcm.count - n, at + Self.rate / 8)
+        guard peak > 0.00001 else { return false }
+        let at = start + index - origin
+        let low = max(0, at - 4000), high = min(pcm.count - n, at + 2000)
         guard low <= high else { return false }
         var dots = [Float](repeating: 0, count: high - low + 1)
         pcm.withUnsafeBufferPointer { reference in
             mic.withUnsafeBufferPointer { samples in
-                vDSP_conv(reference.baseAddress! + low, 1, samples.baseAddress! + peak.offset, 1,
+                vDSP_conv(reference.baseAddress! + low, 1, samples.baseAddress! + index, 1,
                           &dots, 1, vDSP_Length(high - low + 1), vDSP_Length(n))
             }
         }
         var energy = Double(vDSP.sumOfSquares(pcm[low..<low+n]))
         var score: Float = 0
-        var delay = 0
+        var candidate = 0
         for i in low...high {
             if i > low {
                 energy += Double(pcm[i+n-1] * pcm[i+n-1]) - Double(pcm[i-1] * pcm[i-1])
             }
-            guard energy > 1e-7 else { continue }
-            let value = dots[i-low] / sqrt(Float(energy) * peak.power)
-            if abs(value) > abs(score) { score = value; delay = i - at }
+            guard energy > 1e-6 else { continue }
+            let value = abs(dots[i-low]) / sqrt(Float(energy) * peak)
+            if value > score { score = value; candidate = at - i }
         }
-        guard abs(score) >= 0.82 else { return false }
+        guard score >= 0.55, lag.map({ abs($0 - candidate) > 128 }) ?? true else { return false }
+        // Validate over the entire block before moving the delay. A
+        // coincident vowel during double talk must not move a working filter.
+        let offset = start - origin - candidate
+        let a = max(0, -offset), b = min(mic.count, pcm.count - offset)
+        guard b - a >= n else { return false }
+        let x = pcm[offset+a..<offset+b], y = mic[a..<b]
+        let norm = sqrt(vDSP.sumOfSquares(x) * vDSP.sumOfSquares(y))
+        guard norm > 1e-6, abs(vDSP.dot(x, y)) >= 0.40 * norm else { return false }
+        lag = candidate
+        return true
+    }
 
-        var count = 0
-        var total: Float = 0
-        for (i, power) in blocks where power >= peak.power * 0.0008 {
-            let offset = start + i + delay
-            guard offset >= 0, offset+n <= pcm.count else { return false }
-            var best: Float = 0, bestIndex = offset
-            // Small sample-clock differences accumulate during a long turn.
-            let drift = 1 + abs(i - peak.offset) / 8000
-            for j in max(0, offset-drift)...min(pcm.count-n, offset+drift) {
-                let reference = pcm[j..<j+n]
-                let ref = vDSP.sumOfSquares(reference)
-                guard ref > 1e-8 else { continue }
-                let dot = vDSP.dot(mic[i..<i+n], reference)
-                let similarity = (score > 0 ? dot : -dot) / sqrt(power * ref)
-                if similarity > best { best = similarity; bestIndex = j }
-            }
-            guard best >= 0.82 else { return false }
-            // Check consonants and low-level voice under a loud vowel.
-            // A high raw correlation can be dominated by the lowest frequencies.
-            let aligned = max(0, bestIndex - 1)...min(pcm.count - n, bestIndex + 1)
-            guard aligned.contains(where: { j in
-                var x: Float = 0, y: Float = 0, xy: Float = 0
-                for k in 1..<n {
-                    let a = mic[i+k] - mic[i+k-1]
-                    let b = pcm[j+k] - pcm[j+k-1]
-                    x += a*a
-                    y += b*b
-                    xy += a*b
-                }
-                return (score > 0 ? xy : -xy) > 0.75 * sqrt(x*y)
-            }) else { return false }
-            count += 1
-            total += best
+    func samples(at start: Int, count: Int, lead: Int = 160) -> [Float] {
+        var result = [Float](repeating: 0, count: count)
+        guard let lag else { return result }
+        // Send the tap 10 ms ahead of the estimated direct path. This
+        // leaves room for drift and early reflections in the causal filter.
+        let offset = start - origin - lag + lead
+        let a = max(0, -offset), b = min(count, pcm.count - offset)
+        if a < b { result.replaceSubrange(a..<b, with: pcm[offset+a..<offset+b]) }
+        return result
+    }
+
+    // A cold adaptive filter can leak the first words. For a strongly
+    // correlated block, fit a few early reflections with orthogonal
+    // matching pursuit. Keep the residual, never discard a microphone
+    // utterance. Diffuse paths and double talk normally fail these checks.
+    func earlyResidual(_ mic: [Float], at start: Int) -> [Float]? {
+        let n = mic.count, span = 1024, before = 32
+        guard lag != nil, n >= 1024 else { return nil }
+        let x = samples(at: start - span, count: n + span + before, lead: 0)
+        let energy = vDSP.sumOfSquares(mic)
+        let direct = x[span..<span+n]
+        guard energy > 1e-7, abs(vDSP.dot(mic, direct)) > 0.75 * sqrt(energy * vDSP.sumOfSquares(direct))
+        else { return nil }
+
+        // Pre-emphasis reduces ambiguity between adjacent vowel periods.
+        func whiten(_ a: [Float]) -> [Float] {
+            vDSP.add(multiplication: (a.dropLast(), -0.90), a.dropFirst())
         }
-        return count >= 8 && total >= 0.93 * Float(count)
+        let reference = whiten(x)
+        var error = whiten(mic)
+        let original = vDSP.sumOfSquares(error)
+        var residual = mic
+        var basis = [(white: [Float], raw: [Float])]()
+        for _ in 0..<6 {
+            var dots = [Float](repeating: 0, count: span + before + 1)
+            let count = vDSP_Length(dots.count)
+            vDSP_conv(reference, 1, error, 1, &dots, 1, count, vDSP_Length(n - 1))
+            let index = Int(vDSP.indexOfMaximumMagnitude(dots).0)
+            var w = Array(reference[index..<index+n-1])
+            var r = Array(x[index..<index+n])
+            for column in basis {
+                let projection = -vDSP.dot(w, column.white)
+                w = vDSP.add(multiplication: (column.white, projection), w)
+                r = vDSP.add(multiplication: (column.raw, projection), r)
+            }
+            let norm = sqrt(vDSP.sumOfSquares(w))
+            guard norm > 1e-6 else { break }
+            w = vDSP.divide(w, norm)
+            r = vDSP.divide(r, norm)
+            let gain = vDSP.dot(error, w)
+            guard gain * gain > 0.075 * vDSP.sumOfSquares(error) else { break }
+            basis.append((w, r))
+            residual = vDSP.add(multiplication: (r, -gain), residual)
+            error = vDSP.add(multiplication: (w, -gain), error)
+            if vDSP.sumOfSquares(error) < original * 1e-8 { break }
+        }
+        guard vDSP.sumOfSquares(error) < original * 0.04,
+              vDSP.sumOfSquares(residual) < energy * 0.04 else { return nil }
+        return residual
     }
 }

@@ -72,6 +72,16 @@ final class Studio: ObservableObject {
             updateRecognition()
         }
     }
+    @Published var micOptions = MicrophoneOptions(
+        echo: UserDefaults.standard.object(forKey: "micEcho") as? Bool ?? true,
+        noise: UserDefaults.standard.bool(forKey: "micNoise")
+    ) {
+        didSet {
+            UserDefaults.standard.set(micOptions.echo, forKey: "micEcho")
+            UserDefaults.standard.set(micOptions.noise, forKey: "micNoise")
+            pipeline?.updateMicrophone(micOptions)
+        }
+    }
     @Published var clean = UserDefaults.standard.bool(forKey: "clean") {
         didSet {
             UserDefaults.standard.set(clean, forKey: "clean")
@@ -621,13 +631,13 @@ final class Studio: ObservableObject {
     private func prepare(file: URL?) {
         let tracks: [Track] = file == nil ? self.tracks : [.file]
         let tag = diarize, lang = language
-        let ticket = marker, cleanMode = clean
+        let ticket = marker, cleanMode = clean, microphoneOptions = micOptions
         let folder = recording ? recordingFolder : nil
         loader.async { [self] in
             do {
                 let engine = try load()
                 let run = try Pipeline(directory: directory, decoder: engine, clean: cleanMode, tracks: tracks,
-                                       diarize: tag, language: lang, recordingFolder: folder) {
+                                       diarize: tag, language: lang, recordingFolder: folder, microphoneOptions: microphoneOptions) {
                     [weak self] event in
                     guard let self, self.marker == ticket else { return }
                     self.handle(event)

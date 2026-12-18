@@ -269,6 +269,12 @@ struct Preferences: View {
                     }
                 }
             } header: { Text(L("音声入力")) }
+            Section(L("マイク")) {
+                Toggle(L("スピーカー音の回り込みを抑える"), isOn: $studio.micOptions.echo)
+                    .help(L("マイクと再生元を1つずつ使うときに、認識用のマイク音声から再生音を引きます。"))
+                Toggle(L("マイクの雑音を抑える"), isOn: $studio.micOptions.noise)
+                    .help(L("一定の雑音や持続する高い音を抑えます。録音ファイルは変わりません。"))
+            }.disabled(!studio.canAdjustRecognition)
             Section(L("文字起こし")) {
                 Toggle(L("言いよどみを減らす"), isOn: $studio.clean).disabled(!studio.canAdjustRecognition)
                     .help(studio.busy ? L("次の発話から反映") : L("言いよどみを減らす"))
@@ -283,7 +289,7 @@ struct Preferences: View {
                 Button(L("モデルとライセンス…")) { models = true }
             }
         }
-        .formStyle(.grouped).frame(width: 460, height: 550)
+        .formStyle(.grouped).frame(width: 470, height: 645)
         .sheet(isPresented: $models) { ModelDetails(studio: studio) }
     }
 }
@@ -345,6 +351,7 @@ private struct ModelDetails: View {
                     license(L("モデルの出典"), "Licenses/Models.txt")
                 }
                 HStack(spacing: 16) {
+                    license("SpeexDSP", "Licenses/LICENSE-speexdsp.txt")
                     license("DownEcho NOTICE", "NOTICE")
                     license("Silero NOTICE", "Licenses/NOTICE-silero.txt")
                     license("Nemotron NOTICE", "Licenses/NOTICE-nemotron.txt")

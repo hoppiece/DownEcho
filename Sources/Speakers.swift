@@ -152,8 +152,6 @@ final class Nemotron {
         try identify(Phrase(track: track, start: 0, samples: pcm))
     }
 
-    func hasPreview(for phrase: Phrase) -> Bool { prefixes[phrase.track]?.id == phrase.id }
-
     func identify(_ phrase: Phrase) throws -> [Turn] {
         let track = phrase.track, pcm = phrase.samples
         let session = try stream(for: track)

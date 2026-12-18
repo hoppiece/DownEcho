@@ -330,3 +330,7 @@
 "ダウンロード（%@）" = "Download (%@)";
 "翻訳サービスに接続できません。翻訳を再度オンにしてください。" = "Translation service unavailable. Turn translation on again.";
 "翻訳できない発話がありました。" = "Some passages could not be translated.";
+"スピーカー音の回り込みを抑える" = "Cancel speaker echo";
+"マイクと再生元を1つずつ使うときに、認識用のマイク音声から再生音を引きます。" = "Remove playback from microphone input for recognition when using a mic and one playback source.";
+"マイクの雑音を抑える" = "Reduce microphone noise";
+"一定の雑音や持続する高い音を抑えます。録音ファイルは変わりません。" = "Reduce steady noise and sustained high tones. Saved audio is unchanged.";

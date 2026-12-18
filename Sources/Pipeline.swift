@@ -245,7 +245,8 @@ final class Pipeline {
     private var drafts = [Track: Phrase]()
     private var draftCost = [Track: Double]() // inference queue
     private var reviews = [UUID: PhraseReview]() // inference queue, one entry per active phrase
-    private var playback: PlaybackReference?
+    private var micOptions: MicrophoneOptions
+    private var microphone: MicrophoneProcessing?
     private var segments: [Track: Segmenter] = [:]
     private var converters: [Track: Resampler] = [:]
     private var lastMeter: [Track: Double] = [:]
@@ -269,11 +270,13 @@ final class Pipeline {
     private var zero: Double = 0
 
     init(directory: URL, decoder: Decoder, clean: Bool, tracks: [Track], diarize: Bool = true, language: SpeechLanguage = .auto,
-         recordingFolder: URL? = nil, callback: @escaping (Event) -> Void) throws {
+         recordingFolder: URL? = nil, microphoneOptions: MicrophoneOptions = .init(),
+         callback: @escaping (Event) -> Void) throws {
         // File blocks are about a second. Double the former live headroom
         // for temporary decode retries, while keeping both queues bounded.
         capacity = DispatchSemaphore(value: tracks == [.file] ? 16 : max(12, tracks.count * 3))
-        playback = PlaybackReference.forInputs(Set(tracks))
+        micOptions = microphoneOptions
+        microphone = MicrophoneProcessing.make(microphoneOptions, tracks: Set(tracks))
         self.directory = directory
         policy = RecognitionPolicy(RecognitionOptions(clean: clean, diarize: diarize, language: language))
         offline = diarize && tracks == [.file]
@@ -318,8 +321,26 @@ final class Pipeline {
                     converters[track] = Resampler()
                     segments[track] = segmenter
                 }
-                playback = PlaybackReference.forInputs(Set(segments.keys))
+                resetMicrophone()
             }
+        }
+    }
+
+    // Drain held mic samples on the original clock before any route or
+    // settings change. Never carry a room estimate across playback sources.
+    private func resetMicrophone() {
+        if let segment = segments[.mic] {
+            do { try microphone?.drain { try segment.feed($0, at: $1) } }
+            catch { notify(.failure(error.localizedDescription)) }
+        }
+        microphone = MicrophoneProcessing.make(micOptions, tracks: Set(segments.keys))
+    }
+
+    func updateMicrophone(_ options: MicrophoneOptions) {
+        signal.async { [self] in
+            guard !closed, micOptions != options else { return }
+            micOptions = options
+            resetMicrophone()
         }
     }
 
@@ -332,9 +353,7 @@ final class Pipeline {
     }
 
     private func recognize(_ phrase: Phrase) {
-        let duplicate = phrase.track == .mic && playback?.matches(phrase) == true
         if phrase.preview {
-            if duplicate { return }
             let schedule = backlog.withLock {
                 drafts.updateValue(phrase, forKey: phrase.track) == nil
             }
@@ -366,7 +385,7 @@ final class Pipeline {
                 filePhrases.append(phrase)
                 drainFile()
             } else {
-                process(phrase, duplicate: duplicate)
+                process(phrase)
             }
         }
     }
@@ -398,7 +417,7 @@ final class Pipeline {
         }
     }
 
-    private func process(_ phrase: Phrase, duplicate: Bool = false) {
+    private func process(_ phrase: Phrase) {
         if token.requested && (phrase.preview || phrase.track == .file) { return }
         do {
             let began = ProcessInfo.processInfo.systemUptime
@@ -406,14 +425,10 @@ final class Pipeline {
                 if phrase.preview { draftCost[phrase.track, default: 0] += ProcessInfo.processInfo.systemUptime - began }
             }
             let options = policy.resolve(phrase)
-            // A preview may have run before the reference arrived. Finish
-            // its incremental speaker state, but do not start a new stream
-            // for audio that is already represented on the playback track.
             var turns: [Turn]?
             // File diarization has a continuous media clock. Live streams
             // can pause between phrases and keep the same speaker cache.
-            if (phrase.track == .file ? offline : options.diarize) && !diarizationFailed &&
-                (!duplicate || diarizer?.hasPreview(for: phrase) == true) {
+            if (phrase.track == .file ? offline : options.diarize) && !diarizationFailed {
                 do {
                     if diarizer == nil && !offline { diarizer = try Nemotron(directory: directory) }
                     turns = offline ? try diarizer?.fileTurns(for: phrase) : try diarizer?.identify(phrase)
@@ -422,14 +437,6 @@ final class Pipeline {
                     diarizer = nil
                     notify(.warning(L("話者分離のみ停止しました。%@", error.localizedDescription)))
                 }
-            }
-            if duplicate {
-                draftCost[phrase.track] = nil
-                if reviews.removeValue(forKey: phrase.id) != nil {
-                    notify(.lines([Line(id: phrase.id, track: phrase.track, start: phrase.start,
-                                        end: phrase.end, text: "", preview: false)]))
-                }
-                return
             }
             // Diarization may have taken long enough for a newer draft or a
             // final to arrive. Keep the committed audio prefix, skip stale ASR.
@@ -509,11 +516,15 @@ final class Pipeline {
         if !samples.isEmpty {
             lastEnd[track] = start + Double(samples.count) / 16000
             record(samples, at: start)
-            if track.isPlayback { playback?.append(samples, at: start) }
+            if track.isPlayback { microphone?.playback(samples, at: start) }
         }
         if track == .file { submitFileAudio(samples) }
         if !segmenter.speaking { segmenter.joinShort = track != .mic && policy.current.language == .auto }
-        try segmenter.feed(samples, at: position)
+        if track == .mic, let microphone {
+            try microphone.receive(samples, at: start) { try segmenter.feed($0, at: $1) }
+        } else {
+            try segmenter.feed(samples, at: position)
+        }
         if track != .file, position - (lastMeter[track] ?? -1) >= 0.06, !samples.isEmpty {
             let rms = sqrt(samples.reduce(0.0) { $0 + Double($1 * $1) } / Double(samples.count))
             let volume = min(1, max(0, (20 * log10(max(0.00001, rms)) + 65) / 60))
@@ -580,9 +591,13 @@ final class Pipeline {
             let tail = try converters[track]?.drain() ?? []
             let position = lastEnd.removeValue(forKey: track) ?? 0
             record(tail, at: position)
-            if track.isPlayback { playback?.append(tail, at: position) }
+            if track.isPlayback { microphone?.playback(tail, at: position) }
             if track == .file { submitFileAudio(tail) }
-            try segment.feed(tail, at: position)
+            if track == .mic, let microphone {
+                try microphone.receive(tail, at: position, end: true) { try segment.feed($0, at: $1) }
+            } else {
+                try segment.feed(tail, at: position)
+            }
             try segment.finish()
         } catch { notify(.failure(error.localizedDescription)) }
     }
