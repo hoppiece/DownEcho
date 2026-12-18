@@ -23,6 +23,19 @@ speaker names, screenshots of conversations, local paths and device IDs.
 Describe the macOS version, input type, language mode, expected behavior and
 observed result. A count of speaker changes alone cannot establish accuracy.
 
+## Translation
+
+`./build.sh translation` starts the sandboxed XPC service with a test host and
+checks IPC without model weights. After installing the optional models through
+DownEcho and reviewing PFN’s terms, run `./build.sh translation .build --models`
+to check Japanese, English and automatic translation with both sizes.
+
+The host keeps license receipts tied to the model hashes and license revision.
+Update the pinned files in `TranslationModels.swift` and the notices together.
+The service receives a read-only descriptor for a verified GGUF and one cue
+per request. Keep its sandbox free of network and user-file entitlements.
+Test a new translation against a late draft, a changed language and an edit.
+
 ## Code layout
 
 - `Capture.swift` handles Core Audio and microphone input. `Recording.swift`
@@ -78,7 +91,7 @@ Configure the environment variable `APPLE_TEAM_ID` and four secrets.
 Update both version fields in `Info.plist`. Once the macOS checks pass on
 main, push a tag matching the marketing version, e.g. `v1.0.0`. CI checks
 that the tagged commit belongs to main's first-parent history. A separate
-macOS runner signs the framework and app, deletes its temporary keychain,
+macOS runner signs both frameworks, the XPC service and the app, deletes its temporary keychain,
 submits the app to Apple and staples the ticket. The workflow extracts the
 final ZIP and verifies its signatures, entitlements, ticket and Gatekeeper
 assessment before publishing the archive, SHA-256 checksum and provenance.
