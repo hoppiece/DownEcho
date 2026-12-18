@@ -27,7 +27,7 @@ struct TranslationSwitch: View {
                 Text(L("翻訳（実験的）"))
             }
             .toggleStyle(.switch).controlSize(.small)
-            .disabled(translation.phase == .checking || translation.phase == .downloading)
+            .disabled(!translation.canPresentSetup)
             if translation.enabled {
                 Picker(L("翻訳先"), selection: Binding(get: { translation.target }, set: translation.changeTarget)) {
                     ForEach(TranslationTarget.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -45,14 +45,12 @@ struct TranslationSwitch: View {
 
 struct TranslationSettings: View {
     @ObservedObject var translation: Translation
-    @State private var open = false
     var body: some View {
         Button(L("翻訳モデル…")) {
-            open = true
             translation.prepare(enable: false)
         }
-        .disabled(translation.showSetup || translation.phase == .checking || translation.phase == .downloading)
-        .sheet(isPresented: $open) { TranslationSetup(translation: translation) }
+        .disabled(!translation.canPresentSetup)
+        .sheet(isPresented: $translation.settingsSetup) { TranslationSetup(translation: translation) }
     }
 }
 

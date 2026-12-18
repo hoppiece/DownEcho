@@ -12,6 +12,11 @@ final class Translation: ObservableObject {
     @Published private(set) var error: String?
     @Published private(set) var changes = TranslationChanges()
     @Published var showSetup = false
+    @Published var settingsSetup = false
+
+    var canPresentSetup: Bool {
+        !showSetup && !settingsSetup && phase != .checking && phase != .downloading
+    }
     private(set) var pending = TranslationModels.all
     private(set) var results: [UUID: TranslationResult] = [:]
     private var weights: TranslationWeights?
@@ -28,7 +33,8 @@ final class Translation: ObservableObject {
     var size: Int64 { pending.reduce(0) { $0 + $1.size } }
 
     func prepare(enable: Bool) {
-        guard phase != .checking && phase != .downloading else { return }
+        guard canPresentSetup else { return }
+        settingsSetup = !enable
         activate = enable
         error = nil
         if weights != nil && consented { complete(); return }
@@ -104,6 +110,7 @@ final class Translation: ObservableObject {
         operation = nil
         activate = false
         showSetup = false
+        settingsSetup = false
         phase = weights == nil ? .idle : .ready
         error = nil
     }
@@ -119,6 +126,9 @@ final class Translation: ObservableObject {
     }
 
     func disable() {
+        // The next activation gets a fresh file description, even if macOS
+        // starts a new service while the old one is still unwinding.
+        weights = nil
         cancelSetup()
         enabled = false
         reset()
@@ -138,9 +148,15 @@ final class Translation: ObservableObject {
 
     func reset() {
         queue = TranslationQueue()
-        connection?.invalidate()
-        connection = nil
-        studio?.statistics.translationMemory = 0
+        if enabled {
+            // Retain both warm models across language changes and new documents.
+            // The worker clears the KV cache between individual requests.
+            (connection?.remoteObjectProxy as? TranslationService)?.cancel()
+        } else {
+            connection?.invalidate()
+            connection = nil
+            studio?.statistics.translationMemory = 0
+        }
         error = nil
         results.removeAll()
         changes.record(nil)

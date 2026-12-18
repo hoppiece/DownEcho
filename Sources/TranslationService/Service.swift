@@ -4,8 +4,8 @@ import os
 // One serial executor for both sizes. The ASR runtime and llama.cpp each
 // contain a ggml backend, so keep their Metal and C state in separate processes.
 private actor Worker {
-    private let queue = DispatchSerialQueue(label: "local.downecho.translation", qos: .userInitiated)
-    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+    private static let queue = DispatchSerialQueue(label: "local.downecho.translation", qos: .userInitiated)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { Self.queue.asUnownedSerialExecutor() }
     private var engines: [Bool: Translator] = [:]
 
     func run(_ text: String, target: TranslationTarget, draft: Bool, weights: FileHandle) throws -> String {
