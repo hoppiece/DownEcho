@@ -8,13 +8,15 @@ private actor Worker {
     nonisolated var unownedExecutor: UnownedSerialExecutor { Self.queue.asUnownedSerialExecutor() }
     private var engines: [Bool: Translator] = [:]
 
-    func run(_ text: String, target: TranslationTarget, draft: Bool, weights: FileHandle) throws -> String {
+    func run(_ text: String, target: TranslationTarget, draft: Bool, context: [TranslationPair],
+             weights: FileHandle) throws -> String {
         try Task.checkCancellation()
         if engines[draft] == nil {
             engines[draft] = try Translator(file: weights)
         }
         try Task.checkCancellation()
-        return try engines[draft]!.translate(text, into: target)
+        return try engines[draft]!.translate(text, into: target, context: context,
+                                             historyBudget: draft ? 192 : 384)
     }
 }
 
@@ -22,9 +24,10 @@ private final class Session: NSObject, TranslationService, @unchecked Sendable {
     private let worker = Worker()
     private let current = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
 
-    func translate(_ text: String, target: String, draft: Bool, weights: FileHandle,
+    func translate(_ text: String, target: String, draft: Bool, context: Data, weights: FileHandle,
                    reply: @escaping (String?, UInt64) -> Void) {
-        guard let language = TranslationTarget(rawValue: target), text.utf8.count <= 65_536 else {
+        guard let language = TranslationTarget(rawValue: target), text.utf8.count <= 65_536,
+              let pairs = TranslationPair.decode(context) else {
             reply(nil, 0)
             return
         }
@@ -32,7 +35,9 @@ private final class Session: NSObject, TranslationService, @unchecked Sendable {
             task?.cancel()
             task = Task { [worker] in
                 let translated: String?
-                do { translated = try await worker.run(text, target: language, draft: draft, weights: weights) }
+                do {
+                    translated = try await worker.run(text, target: language, draft: draft, context: pairs, weights: weights)
+                }
                 catch {
                     #if TRANSLATION_TESTS
                     translated = "Test error: " + String(describing: error)

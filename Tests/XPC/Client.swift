@@ -30,20 +30,36 @@ struct Client {
                 print("Missing or unverified model")
                 exit(1)
             }
-            for (input, lang) in [("The next meeting is at ten tomorrow morning.", "japanese"),
-                                  ("明日の会議は午前十時です。", "english"),
-                                  ("The meeting starts tomorrow morning.", "automatic")] {
+            func request(_ input: String, lang: String, context: Data, matches: @escaping (String) -> Bool) {
                 let ready = DispatchSemaphore(value: 0)
-                proxy.translate(input, target: real ? lang : "invalid", draft: draft, weights: handle) { output, bytes in
+                proxy.translate(input, target: lang, draft: draft, context: context, weights: handle) { output, bytes in
                     if real {
-                        guard let out = output, !out.isEmpty, bytes > 0,
-                              lang != "english" ? out.contains("会議") : out.lowercased().contains("meeting")
+                        guard let out = output, !out.isEmpty, bytes > 0, matches(out)
                         else { print("FAIL \(size)B \(lang)", output ?? "no output"); exit(1) }
                         print("PASS \(size)B \(lang)", out)
                     } else if output != nil { exit(1) }
                     ready.signal()
                 }
                 guard ready.wait(timeout: .now() + 90) == .success else { print("XPC timeout"); exit(1) }
+            }
+            if !real {
+                request("test", lang: "invalid", context: Data("[]".utf8)) { _ in false }
+                request("test", lang: "japanese", context: Data("{}".utf8)) { _ in false }
+                continue
+            }
+            let empty = Data("[]".utf8)
+            request("The next meeting is at ten tomorrow morning.", lang: "japanese", context: empty) { $0.contains("会議") }
+            request("明日の会議は午前十時です。", lang: "english", context: empty) { $0.lowercased().contains("meeting") }
+            request("The meeting starts tomorrow morning.", lang: "automatic", context: empty) { $0.contains("会議") }
+            let history = try! JSONEncoder().encode([
+                TranslationPair(source: "We have a workshop tomorrow.", translation: "明日はワークショップがあります。"),
+                TranslationPair(source: "東京で開催します。", translation: "It will be held in Tokyo."),
+                TranslationPair(source: "How many people registered for the workshop?",
+                                translation: "ワークショップには何人申し込みましたか？")
+            ])
+            request("About thirty.", lang: "automatic", context: history) { $0.contains("人") }
+            request("明日の会議は午前十時です。", lang: "automatic", context: history) {
+                $0.lowercased().contains("meeting")
             }
         }
         print("PASS translation service round trip")

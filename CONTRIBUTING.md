@@ -32,8 +32,8 @@ to check Japanese, English and automatic translation with both sizes.
 
 The host keeps license receipts tied to the model hashes and license revision.
 Update the pinned files in `TranslationModels.swift` and the notices together.
-The service receives a read-only descriptor for a verified GGUF and one cue
-per request. Keep its sandbox free of network and user-file entitlements.
+The service receives a read-only descriptor for a verified GGUF, one cue and up to
+three confirmed pairs per request. Keep its sandbox free of network and user-file entitlements.
 Test a new translation against a late draft, a changed language and an edit.
 
 ## Code layout

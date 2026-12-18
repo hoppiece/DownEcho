@@ -25,3 +25,7 @@ Switching speakers on every brief overlap can split a word in two. A Viterbi pas
 If a phrase persists across drafts and vanishes on the final pass, the [decoder](../Sources/Engine.swift) can split the audio near the disputed passage or a low-energy boundary. It compares the shorter decodes against both the original final text and the missing passage. Draft text is never spliced into the transcript.
 
 Recording uses a common clock before speech segmentation. Grouping consecutive turns on screen preserves each cue’s original interval for [playback](../Sources/Recording.swift) and SRT export. Opening the audio and its matching SRT restores synchronization without running the models again.
+
+## Translation across turns
+
+The 0.8B draft and 2B final models receive up to three confirmed source–translation pairs from the same session and input. [DownEcho selects the pairs](../Sources/TranslationQueue.swift) at dispatch time in transcript order. Unresolved drafts and flagged gaps stay out. The XPC service builds a PFML3 speech prompt for each request and drops older examples before reducing space for the current translation. For automatic switching, the current source language comes first in every pair.

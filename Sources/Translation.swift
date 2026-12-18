@@ -198,7 +198,9 @@ final class Translation: ObservableObject {
                 self.error = L("翻訳サービスに接続できません。翻訳を再度オンにしてください。")
             }
         } as! TranslationService
-        proxy.translate(job.text, target: job.target.rawValue, draft: job.draft,
+        let pairs = job.context(in: studio?.lines ?? [], results: results)
+        let context = (try? JSONEncoder().encode(pairs)) ?? Data("[]".utf8)
+        proxy.translate(job.text, target: job.target.rawValue, draft: job.draft, context: context,
                         weights: job.draft ? weights.draft : weights.final) { [weak self] output, bytes in
             DispatchQueue.main.async {
                 guard let self, self.queue.finish(job) else { return }

@@ -5,6 +5,7 @@ extension Tests {
         func row(_ text: String, draft: Bool = false, id: UUID = UUID()) -> Line {
             Line(id: id, track: .mic, start: 0, end: 1, text: text, preview: draft)
         }
+        try checkTranslationContext()
         var queue = TranslationQueue()
         let a = row("tomorrow", draft: true)
         let b = row("tomorrow morning", draft: true, id: a.id)
@@ -77,5 +78,41 @@ extension Tests {
                 item.source.pathComponents[4].count == 40
         }, "both PLaMo revisions are pinned, bound to consent and absent from first-run weights")
         try require(Transcript.render([a, c]) == c.text, "translation leaves the original transcript and draft filtering intact")
+    }
+
+    private static func checkTranslationContext() throws {
+        let session = UUID()
+        var lines = [Line]()
+        var results = [UUID: TranslationResult]()
+        for i in 0..<14 {
+            let row = Line(id: UUID(), track: i == 4 ? .mic : .system,
+                           start: Double(i), end: Double(i + 1), text: "source \(i)",
+                           preview: i == 5, session: i == 6 ? UUID() : session, incomplete: i == 7)
+            lines.append(row)
+            results[row.id] = TranslationResult(source: i == 8 ? "edited" : row.text,
+                                                text: "訳 \(i)", draft: i == 9)
+        }
+        let input = lines[12]
+        let expected = [3, 10, 11].map { TranslationPair(source: "source \($0)", translation: "訳 \($0)") }
+        for draft in [true, false] {
+            var cue = input
+            cue.preview = draft
+            let job = TranslationJob(cue, target: .automatic, backfill: !draft)
+            try require(job.context(in: lines, results: [:]).isEmpty &&
+                        job.context(in: lines, results: results) == expected,
+                        "draft and final jobs use recent confirmed pairs in timeline order and exclude other inputs")
+        }
+        let job = TranslationJob(input, target: .english, backfill: false)
+        lines[11].text = "correction"
+        let afterEdit = job.context(in: lines, results: results)
+        try require(afterEdit.map(\.source) == ["source 2", "source 3", "source 10"],
+                    "an obsolete translation never enters the next prompt")
+        let encoded = try JSONEncoder().encode(expected)
+        let excess = try JSONEncoder().encode(expected + expected)
+        let invalid = try JSONEncoder().encode([TranslationPair(source: " ", translation: "空白")])
+        try require(TranslationPair.decode(encoded) == expected && TranslationPair.decode(excess) == nil &&
+                    TranslationPair.decode(invalid) == nil && TranslationPair.decode(Data(count: 65_537)) == nil &&
+                    !TranslationPair(source: String(repeating: "音", count: 1024), translation: "x").valid,
+                    "bounded translation context survives XPC encoding without accepting partial or oversized pairs")
     }
 }

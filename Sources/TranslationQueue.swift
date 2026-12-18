@@ -20,13 +20,43 @@ struct TranslationJob: Equatable {
     let draft: Bool
     let target: TranslationTarget
     let historical: Bool
+    private let session: UUID
+    private let track: Track
+    private let start: Double
 
     init(_ row: Line, target: TranslationTarget, backfill: Bool) {
+        session = row.session
+        track = row.track
+        start = row.start
         historical = backfill && !row.preview
         id = row.id
         text = row.text
         draft = row.preview
         self.target = target
+    }
+
+    // Resolve at dispatch time. Backfill can enqueue the entire document
+    // before any reply exists, and a draft can be replaced out of order.
+    func context(in lines: [Line], results: [UUID: TranslationResult]) -> [TranslationPair] {
+        // Lines are sorted by start time. Never use the current cue or a
+        // simultaneous/future cue, even if its translation arrived first.
+        var low = 0, high = lines.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if lines[mid].start < start { low = mid + 1 } else { high = mid }
+        }
+        var recent = [TranslationPair]()
+        // Bound the scan even for hours of interleaved tracks or missing results.
+        for line in lines[..<low].suffix(32).reversed() {
+            guard line.session == session, line.track == track, line.id != id,
+                  !line.preview, !line.incomplete, let result = results[line.id],
+                  !result.draft, result.source == line.text else { continue }
+            let pair = TranslationPair(source: line.text, translation: result.text)
+            guard pair.valid else { continue }
+            recent.append(pair)
+            if recent.count == TranslationPair.limit { break }
+        }
+        return recent.reversed()
     }
 }
 

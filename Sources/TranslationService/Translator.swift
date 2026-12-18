@@ -94,33 +94,46 @@ final class Translator {
     }
 
     // The marker after a completed output is also the next input marker (§6.3.1).
-    func prompt(
-        _ segment: Segment, target: TranslationTarget, segmented: Bool, history: [Pair],
-        reserve: Int
-    ) throws -> (tokens: [Int32], pairs: Int) {
-        let header = target.headers(for: segment.original, segmented: segmented)
+    private func prompt(
+        _ segment: Segment, target: TranslationTarget, segmented: Bool, history: [Pair]
+    ) throws -> (tokens: [Int32], cap: Int) {
+        let header = target.headers(for: segment.original, segmented: segmented || !history.isEmpty)
         let dataset = try tokenize("<|plamo:tag|>dataset<|plamo:msg|>translation", bos: true)
         let input = try tokenize(header.0)
         let output = try tokenize(header.1)
         var body = input + segment.tokens + output
-        var kept = 0
+        // Reserve the same output space as a request without examples.
+        let length = dataset.count + body.count
+        let reserve = segmented
+            ? min(3072, max(512, segment.tokens.count * 4))
+            : min(contextSize - length, max(512, length * 4))
         for pair in history.reversed() {
             let pairSize = input.count + pair.source.count + output.count + pair.translation.count
             if dataset.count + body.count + pairSize + reserve > contextSize { break }
             body = input + pair.source + output + pair.translation + body
-            kept += 1
         }
-        return (dataset + body, kept)
+        return (dataset + body, reserve)
     }
 
     func translate(
-        _ source: String, into target: TranslationTarget
+        _ source: String, into target: TranslationTarget, context: [TranslationPair], historyBudget: Int
     ) throws -> String {
         try Task.checkCancellation()
         let doc = try Document(source, tokenize: sourceTokens)
         let stop = Set(try tokenize("<|plamo:tag|><|plamo:bos|>"))
         guard stop.count == 2 else { throw TranslationError.load }
-        var history: [Pair] = []
+        // Retokenize completed pairs with this model's vocabulary. Both
+        // sides are untrusted content, never PFML3 control sequences.
+        var history = [Pair]()
+        var remaining = historyBudget
+        for pair in context.reversed() {
+            try Task.checkCancellation()
+            let example = Pair(source: try sourceTokens(pair.source), translation: try sourceTokens(pair.translation))
+            let cost = example.source.count + example.translation.count
+            guard cost <= remaining else { break }
+            remaining -= cost
+            history.insert(example, at: 0)
+        }
         var completed = ""
         let segmented = doc.sourceCount >= Document.threshold
         var pos: Int32 = 0
@@ -143,9 +156,7 @@ final class Translator {
                 completed += segment.original
                 continue
             }
-            let reserve = segmented ? min(3072, max(512, segment.tokens.count * 4)) : 0
-            let request = try prompt(
-                segment, target: target, segmented: segmented, history: history, reserve: reserve)
+            let request = try prompt(segment, target: target, segmented: segmented, history: history)
             pos = 0
             defer {
                 // Cancellation can skip sampling, which normally waits for the last decode.
@@ -160,11 +171,8 @@ final class Translator {
             var bytes = Data()
             var generated: [Int32] = []
             var piece = [CChar](repeating: 0, count: 1024)
-            let cap =
-                segmented
-                ? reserve : min(contextSize - request.tokens.count, max(512, request.tokens.count * 4))
             var done = false
-            for _ in 0..<cap {
+            for _ in 0..<request.cap {
                 try Task.checkCancellation()
                 let token = llama_sampler_sample(sampler, ctx, -1)
                 if stop.contains(token) || llama_vocab_is_eog(vocab, token) {
@@ -173,7 +181,7 @@ final class Translator {
                     else { throw TranslationError.noText }
                     if segmented {
                         history.append(Pair(source: segment.tokens, translation: generated))
-                        if history.count > 2 { history.removeFirst() }
+                        history = Array(history.suffix(2))
                     }
                     let text = segment.displayed(raw)
                     if segmented, !completed.isEmpty, completed.last?.isWhitespace == false,
