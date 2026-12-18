@@ -121,8 +121,11 @@ ditto "$FW/CTranscribe.framework" "$bundle/Contents/Frameworks/CTranscribe.frame
 for name in "${models[@]}"; do
     cp -c "$WORK/models/$name" "$resources/Models/" || cp "$WORK/models/$name" "$resources/Models/"
 done
-codesign --force --sign - "$bundle/Contents/Frameworks/CTranscribe.framework"
-codesign --force --sign - "$bundle"
+# A consistent identity can preserve macOS permission grants across updates.
+# The default is ad hoc. No timestamp service or notarization is used.
+identity="${DOWNECHO_SIGN_IDENTITY:--}"
+codesign --force --timestamp=none --sign "$identity" "$bundle/Contents/Frameworks/CTranscribe.framework"
+codesign --force --timestamp=none --sign "$identity" "$bundle"
 codesign --verify --deep --strict "$bundle"
 
 mkdir -p "$(dirname "$APP")"

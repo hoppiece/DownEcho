@@ -112,12 +112,13 @@ struct Sidebar: View {
                             .popover(isPresented: $pickApps) { ApplicationPicker(studio: studio) }
                             if studio.source == .meeting {
                                 Text(L("通話のミュート中もマイクは有効です。"))
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(nil)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }.padding(.vertical, 6).selectionDisabled()
                     }
                 }
+                .disabled(studio.busy)
                 Section(L("文字起こし")) {
                     VStack(spacing: 12) {
                         Picker(L("音声言語"), selection: $studio.language) {
@@ -125,9 +126,13 @@ struct Sidebar: View {
                                 Text(lang.title).tag(lang)
                             }
                         }.pickerStyle(.menu).accessibilityLabel(L("音声言語"))
+                            .disabled(!studio.canAdjustRecognition)
+                            .help(studio.busy ? L("次の発話から反映") : L("音声言語"))
                         Toggle(L("話者分離"), isOn: $studio.diarize)
                             .toggleStyle(.switch).controlSize(.small)
-                            .accessibilityLabel(L("話者分離")).help(L("入力元ごとに最大8人を識別"))
+                            .disabled(!studio.canAdjustSpeakers)
+                            .accessibilityLabel(L("話者分離"))
+                            .help(studio.phase == .live ? L("次の発話から反映") : L("入力元ごとに最大8人を識別"))
                         Toggle(L("録音を保存"), isOn: Binding(
                             get: { studio.busy ? studio.recording : studio.keepAudio },
                             set: { enabled in
@@ -135,6 +140,7 @@ struct Sidebar: View {
                                 else { studio.keepAudio = enabled }
                             }
                         )).toggleStyle(.switch).controlSize(.small)
+                            .disabled(studio.busy)
                             .accessibilityLabel(L("録音を保存")).help(L("開始時から WAV に保存。⌘ を2回の音声入力は対象外"))
                         if studio.keepAudio && (!studio.busy || studio.recording), let folder = studio.recordingFolder {
                             Button { studio.chooseFolder() } label: {
@@ -145,6 +151,7 @@ struct Sidebar: View {
                                     Image(systemName: "chevron.right").imageScale(.small)
                                 }
                             }.font(.callout).buttonStyle(.plain).foregroundStyle(.secondary)
+                                .disabled(studio.busy)
                                 .accessibilityLabel(L("録音の保存先、%@", folder.lastPathComponent))
                                 .help(L("保存先を変更　%@", folder.path))
                         }
@@ -153,7 +160,8 @@ struct Sidebar: View {
                     .padding(.vertical, 5).selectionDisabled()
                 }
             }
-            .listStyle(.sidebar).disabled(studio.busy)
+            .listStyle(.sidebar)
+            .onChange(of: studio.busy) { _, busy in if busy { pickApps = false } }
             HStack {
                 SettingsLink {
                     Label(L("設定"), systemImage: "gearshape")
@@ -166,7 +174,7 @@ struct Sidebar: View {
                             .help(L("ほかのアプリでマイク入力を開始・停止"))
                             .accessibilityLabel(L("音声入力、Commandを2回。設定を開く"))
                     } else if !studio.access {
-                        Button(L("音声入力を許可…")) { studio.enableInsertion() }
+                        AccessibilityAccess(studio: studio, title: L("音声入力を許可…"))
                             .help(L("アクセシビリティの許可が必要です"))
                     } else {
                         Button(L("再登録")) { studio.refreshAccess() }.help(L("音声入力のショートカットを再登録"))
@@ -182,6 +190,45 @@ struct Sidebar: View {
     }
 }
 
+private struct AccessibilityAccess: View {
+    @ObservedObject var studio: Studio
+    let title: String
+    @State private var showing = false
+    @State private var checked = false
+
+    var body: some View {
+        Button(title) {
+            studio.refreshAccess()
+            checked = false
+            showing = !studio.access
+        }
+        .sheet(isPresented: $showing) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(L("音声入力の許可")).font(.headline)
+                Text(L("⌘ を2回押す操作の検出と、入力欄への貼り付けにアクセシビリティを使います。"))
+                Button(L("システム設定を開く")) { studio.openAccessibilitySettings() }
+                    .keyboardShortcut(.defaultAction)
+                Divider()
+                Text(L("すでにオンの場合")).fontWeight(.medium)
+                Text(L("一覧から DownEcho を「−」で削除し、下のボタンで表示したアプリを「＋」で追加してください。"))
+                Button(L("この DownEcho を Finder に表示")) {
+                    NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                }
+                if checked && !studio.access {
+                    Text(L("このバージョンへの許可をまだ確認できません。")).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Spacer()
+                    Button(L("閉じる")) { showing = false }.keyboardShortcut(.cancelAction)
+                    Button(L("許可を再確認")) { studio.refreshAccess(); checked = true }
+                }
+            }.frame(width: 368, alignment: .leading).padding(20)
+                .buttonStyle(.bordered)
+                .onChange(of: studio.access) { _, trusted in if trusted { showing = false } }
+        }
+    }
+}
+
 struct Preferences: View {
     @ObservedObject var studio: Studio
     @State private var models = false
@@ -191,29 +238,33 @@ struct Preferences: View {
                 ForEach(AppLanguage.allCases, id: \.self) { language in
                     Text(language.title).tag(language)
                 }
-            }.disabled(studio.busy)
+            }
+            Picker(L("メニューバーのアイコン"), selection: $studio.statusVisibility) {
+                ForEach(StatusVisibility.allCases, id: \.self) { mode in Text(mode.title).tag(mode) }
+            }
             Section {
                 Picker(L("ほかのアプリに挿入"), selection: $studio.insertion) {
                     ForEach(Insertion.allCases, id: \.self) { mode in Text(L(mode.rawValue)).tag(mode) }
-                }.disabled(studio.busy)
+                }.disabled(studio.wantsInsertion)
                 if studio.insertion != .off {
                     LabeledContent(L("開始・停止"), value: L("⌘ を2回"))
                     if !studio.access {
-                        Button(L("アクセシビリティを許可…")) { studio.enableInsertion() }
+                        AccessibilityAccess(studio: studio, title: L("アクセシビリティを許可…"))
                     } else if !studio.commandReady {
                         Button(L("ショートカットを再登録")) { studio.refreshAccess() }
                     }
                 }
             } header: { Text(L("音声入力")) }
             Section(L("文字起こし")) {
-                Toggle(L("言いよどみを減らす"), isOn: $studio.clean).disabled(studio.busy)
+                Toggle(L("言いよどみを減らす"), isOn: $studio.clean).disabled(!studio.canAdjustRecognition)
+                    .help(studio.busy ? L("次の発話から反映") : L("言いよどみを減らす"))
                 LabeledContent(L("開始・停止"), value: studio.shortcutReady ? L("⌃⌥スペース") : L("ショートカットを使用できません"))
             }
             Section {
                 Button(L("モデルとライセンス…")) { models = true }
             }
         }
-        .formStyle(.grouped).frame(width: 460, height: 452)
+        .formStyle(.grouped).frame(width: 460, height: 510)
         .sheet(isPresented: $models) { ModelDetails(studio: studio) }
     }
 }

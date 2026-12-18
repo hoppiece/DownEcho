@@ -33,34 +33,33 @@ private struct PerformanceView: View {
             ViewThatFits(in: .horizontal) {
               HStack(spacing: 10) {
                 if let memory = statistics.memory {
-                    Label(bytes(memory.footprint), systemImage: "memorychip")
+                    Label(bytes(memory.resident), systemImage: "memorychip")
                 }
                 if let rate = statistics.speed.total {
                     Text(String(format: "%.1f×", rate.factor))
                 }
               }.monospacedDigit().fixedSize()
+              if let memory = statistics.memory {
+                  Text(bytes(memory.resident)).monospacedDigit().fixedSize()
+              }
               Image(systemName: "memorychip")
             }
         }
         .buttonStyle(.plain).help(L("メモリと認識速度"))
         .accessibilityLabel(L("メモリと認識速度"))
-        .accessibilityValue([statistics.memory.map { bytes($0.footprint) },
+        .accessibilityValue([statistics.memory.map { bytes($0.resident) },
                              statistics.speed.total.map { String(format: L("%.1f 倍"), $0.factor) }]
             .compactMap { $0 }.joined(separator: L("、")))
         .popover(isPresented: $expanded) {
             VStack(alignment: .leading, spacing: 9) {
                 Text(L("処理状況")).font(.headline)
                 if let memory = statistics.memory {
-                    LabeledContent(L("使用メモリ"), value: bytes(memory.footprint))
                     LabeledContent(L("常駐メモリ"), value: bytes(memory.resident))
+                    LabeledContent(L("メモリフットプリント"), value: bytes(memory.footprint))
                 }
                 if let rate = statistics.speed.total {
                     Divider()
-                    LabeledContent(L("確定処理"), value: String(format: L("実時間の %.1f 倍"), rate.factor))
-                    if rate.draftDuration > 0 {
-                        LabeledContent(L("途中認識込み"), value: String(format: L("実時間の %.1f 倍"),
-                                                        rate.audio / (rate.duration + rate.draftDuration)))
-                    }
+                    LabeledContent(L("認識速度"), value: String(format: L("実時間の %.1f 倍"), rate.factor))
                     LabeledContent(L("文字数"), value: String(format: L("%.0f 文字/秒"), rate.charactersPerSecond))
                 }
             }.monospacedDigit().frame(width: 278).padding(16)
@@ -321,6 +320,10 @@ private struct DocumentCommands: Commands {
     @ObservedObject var studio: Studio
     @Environment(\.openWindow) private var openWindow
     var body: some Commands {
+        CommandGroup(replacing: .systemServices) {}
+        CommandGroup(replacing: .appVisibility) {
+            Button(L("DownEchoを非表示")) { NSApp.hide(nil) }.keyboardShortcut("h")
+        }
         CommandGroup(replacing: .newItem) {
             Button(L("新規作成")) {
                 openWindow(id: "main")

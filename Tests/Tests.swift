@@ -62,6 +62,7 @@ struct Tests {
     static func run() throws {
         if CommandLine.arguments.contains("--unit") { try checkLocalization() }
         try checkTranscriptLayout()
+        try checkLiveSettings()
         let pause = Segmenter.Endpoint.pauseFrames
         try require(pause(.mic, false, 75, 10) == 19 && pause(.system, false, 75, 10) == 24 &&
                     pause(.file, true, 140, 16) == 38 && pause(.file, true, 140, 15) == 24 &&
@@ -753,6 +754,7 @@ struct Tests {
                 try require(lastEnd > 480 && lastEnd > position - 4, "long playback reaches final phrase at \(lastEnd)s")
                 return
             }
+            try checkLiveReconfiguration(root: root, engine: engine, ja: samples, en: voiceB)
             let run = try Pipeline(directory: root, decoder: engine, clean: true, tracks: [.file], diarize: true, callback: observe)
             run.read(speech)
             try wait()

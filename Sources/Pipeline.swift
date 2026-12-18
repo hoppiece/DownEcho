@@ -141,8 +141,10 @@ struct Throughput {
     let duration: Double
     let characters: Int
     var draftDuration: Double = 0
-    var factor: Double { audio / duration }
-    var charactersPerSecond: Double { Double(characters) / duration }
+    var start: Double? = nil
+    var inferenceTime: Double { duration + draftDuration }
+    var factor: Double { audio / inferenceTime }
+    var charactersPerSecond: Double { Double(characters) / inferenceTime }
 }
 
 struct Performance {
@@ -154,7 +156,16 @@ struct Performance {
     }
     var total: Throughput? {
         guard !recent.isEmpty else { return nil }
-        return Throughput(audio: recent.reduce(0) { $0 + $1.audio },
+        // The decoder serializes work from all sources. Simultaneous
+        // microphone and playback speech occupy just one media interval.
+        var end = -Double.infinity
+        var seconds = 0.0
+        for sample in recent.sorted(by: { ($0.start ?? .infinity) < ($1.start ?? .infinity) }) {
+            guard let start = sample.start else { seconds += sample.audio; continue }
+            seconds += max(0, start + sample.audio - max(start, end))
+            end = max(end, start + sample.audio)
+        }
+        return Throughput(audio: seconds,
                           duration: recent.reduce(0) { $0 + $1.duration },
                           characters: recent.reduce(0) { $0 + $1.characters },
                           draftDuration: recent.reduce(0) { $0 + $1.draftDuration })
@@ -193,6 +204,34 @@ final class StopToken {
     func request() { lock.withLock { stopped = true } }
 }
 
+struct RecognitionOptions: Equatable {
+    var clean: Bool
+    var diarize: Bool
+    var language: SpeechLanguage
+}
+
+// The UI can update settings while the file reader owns the signal queue.
+// Only the serial decoder calls resolve. A preview and its final result
+// must use the same settings, including Nemotron's incremental prefix.
+final class RecognitionPolicy {
+    private let lock = NSLock()
+    private var next: RecognitionOptions
+    private var pending = [Track: (UUID, RecognitionOptions)]()
+
+    init(_ initial: RecognitionOptions) { next = initial }
+    func update(_ value: RecognitionOptions) { lock.withLock { next = value } }
+    var current: RecognitionOptions { lock.withLock { next } }
+
+    func resolve(_ phrase: Phrase) -> RecognitionOptions {
+        let prior = pending[phrase.track]
+        let value: RecognitionOptions
+        if let prior, prior.0 == phrase.id { value = prior.1 }
+        else { value = current }
+        pending[phrase.track] = phrase.preview ? (phrase.id, value) : nil
+        return value
+    }
+}
+
 // The signal queue owns all converter/VAD state. Inference is serialized on
 // another queue so that a slow decode cannot block an input callback.
 final class Pipeline {
@@ -215,7 +254,9 @@ final class Pipeline {
     private var recording: Recording?
     private let token = StopToken()
     private let decoder: Decoder
-    private let clean: Bool
+    private let directory: URL
+    private let policy: RecognitionPolicy
+    private var diarizationFailed = false
     private var diarizer: Nemotron?
     private let offline: Bool
     // Inference queue only. Keep phrases only until their audio is covered
@@ -223,7 +264,6 @@ final class Pipeline {
     private var filePhrases = [Phrase]()
     private var coveredMS: Int64 = 0
     private var fileDiarizationTime = 0.0
-    private let language: SpeechLanguage
     private let callback: (Event) -> Void
     private var zero: Double = 0
 
@@ -232,12 +272,12 @@ final class Pipeline {
         // File blocks are about a second. Double the former live headroom
         // for temporary decode retries, while keeping both queues bounded.
         capacity = DispatchSemaphore(value: tracks == [.file] ? 16 : max(12, tracks.count * 3))
-        self.language = language
+        self.directory = directory
+        policy = RecognitionPolicy(RecognitionOptions(clean: clean, diarize: diarize, language: language))
         offline = diarize && tracks == [.file]
         if diarize { diarizer = try Nemotron(directory: directory) }
         self.callback = callback
         self.decoder = decoder
-        self.clean = clean
         if let recordingFolder, !tracks.contains(.file) {
             do { recording = try Recording(folder: recordingFolder) }
             catch { throw Problem(L("録音先を確認してください。%@", error.localizedDescription)) }
@@ -249,6 +289,10 @@ final class Pipeline {
                 [weak self] phrase in self?.recognize(phrase)
             }
         }
+    }
+
+    func updateRecognition(_ options: RecognitionOptions) {
+        policy.update(options)
     }
 
     private func notify(_ event: Event) {
@@ -327,10 +371,16 @@ final class Pipeline {
             defer {
                 if phrase.preview { draftCost[phrase.track, default: 0] += ProcessInfo.processInfo.systemUptime - began }
             }
+            let options = policy.resolve(phrase)
             var turns: [Turn]?
-            if let model = diarizer {
-                do { turns = offline ? try model.fileTurns(for: phrase) : try model.identify(phrase) }
-                catch {
+            // File diarization has a continuous media clock. Live streams
+            // can pause between phrases and keep the same speaker cache.
+            if (phrase.track == .file ? offline : options.diarize) && !diarizationFailed {
+                do {
+                    if diarizer == nil && !offline { diarizer = try Nemotron(directory: directory) }
+                    turns = offline ? try diarizer?.fileTurns(for: phrase) : try diarizer?.identify(phrase)
+                } catch {
+                    diarizationFailed = true
                     diarizer = nil
                     notify(.warning(L("話者分離のみ停止しました。%@", error.localizedDescription)))
                 }
@@ -343,7 +393,7 @@ final class Pipeline {
             let multiple = Set((turns ?? []).map(\.speaker)).count > 1
             var review = reviews.removeValue(forKey: phrase.id) ?? PhraseReview()
             defer { if phrase.preview { reviews[phrase.id] = review } }
-            guard let result = try decoder.recognize(phrase, clean: clean, language: language,
+            guard let result = try decoder.recognize(phrase, clean: options.clean, language: options.language,
                                                      timing: multiple, review: &review) else { return }
             if result.incomplete {
                 if phrase.preview { return }
@@ -369,7 +419,7 @@ final class Pipeline {
             if !phrase.preview {
                 notify(.performance(Throughput(audio: phrase.end - phrase.start,
                          duration: ProcessInfo.processInfo.systemUptime - began + fileDiarizationTime, characters: result.text.count,
-                         draftDuration: draftCost.removeValue(forKey: phrase.track) ?? 0)))
+                         draftDuration: draftCost.removeValue(forKey: phrase.track) ?? 0, start: phrase.start)))
                 fileDiarizationTime = 0
             }
         } catch {
@@ -415,6 +465,7 @@ final class Pipeline {
             record(samples, at: start)
         }
         if track == .file { submitFileAudio(samples) }
+        if !segmenter.speaking { segmenter.joinShort = track != .mic && policy.current.language == .auto }
         try segmenter.feed(samples, at: position)
         if track != .file, position - (lastMeter[track] ?? -1) >= 0.06, !samples.isEmpty {
             let rms = sqrt(samples.reduce(0.0) { $0 + Double($1 * $1) } / Double(samples.count))

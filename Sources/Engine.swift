@@ -396,7 +396,7 @@ final class Segmenter {
     private let track: Track
     private let vad: Silero
     private let previews: Bool
-    private let joinShort: Bool
+    var joinShort: Bool
     private var residual = [Float]()
     private var audio = [Float]()
     private var origin: Double = 0

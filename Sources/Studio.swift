@@ -52,7 +52,10 @@ final class Studio: ObservableObject {
             changes.record(from: nil)
         }
     }
-    @Published var source: Source = .mic
+    @Published var source: Source = .meeting
+    @Published var statusVisibility = StatusVisibility.preference {
+        didSet { UserDefaults.standard.set(statusVisibility.rawValue, forKey: "statusVisibility") }
+    }
     @Published var microphone = UserDefaults.standard.string(forKey: "microphoneUID") ?? "" {
         didSet { UserDefaults.standard.set(microphone, forKey: "microphoneUID") }
     }
@@ -62,10 +65,16 @@ final class Studio: ObservableObject {
         if let found = try? Microphone.discover(), found != microphones { microphones = found }
     }
     @Published var language = SpeechLanguage(rawValue: UserDefaults.standard.string(forKey: "speechLanguage") ?? "") ?? .auto {
-        didSet { UserDefaults.standard.set(language.rawValue, forKey: "speechLanguage") }
+        didSet {
+            UserDefaults.standard.set(language.rawValue, forKey: "speechLanguage")
+            updateRecognition()
+        }
     }
     @Published var clean = UserDefaults.standard.bool(forKey: "clean") {
-        didSet { UserDefaults.standard.set(clean, forKey: "clean") }
+        didSet {
+            UserDefaults.standard.set(clean, forKey: "clean")
+            updateRecognition()
+        }
     }
     @Published var insertion = Insertion(rawValue: UserDefaults.standard.string(forKey: "doubleCommandMode") ?? "") ?? .live {
         didSet {
@@ -76,7 +85,10 @@ final class Studio: ObservableObject {
     @Published private(set) var access = AXIsProcessTrusted()
     @Published private(set) var commandReady = false
     @Published var diarize = UserDefaults.standard.object(forKey: "diarize") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(diarize, forKey: "diarize") }
+        didSet {
+            UserDefaults.standard.set(diarize, forKey: "diarize")
+            updateRecognition()
+        }
     }
     @Published var absolute = false
     @Published var keepAudio = false
@@ -203,6 +215,14 @@ final class Studio: ObservableObject {
     private var wasFile = false
 
     var busy: Bool { phase != .idle }
+    var canAdjustRecognition: Bool { phase == .idle || phase == .live || phase == .reading }
+    var canAdjustSpeakers: Bool { phase == .idle || phase == .live }
+
+    private func updateRecognition() {
+        guard phase == .live || phase == .reading else { return }
+        pipeline?.updateRecognition(RecognitionOptions(clean: clean, diarize: diarize, language: language))
+    }
+
     var canToggle: Bool { phase == .idle || phase == .live || phase == .reading }
     var canReset: Bool { !busy && (!lines.isEmpty || statistics.elapsed > 0 || !recentDictation.isEmpty) }
 
@@ -243,7 +263,9 @@ final class Studio: ObservableObject {
             if self.busy || NSApp.windows.contains(where: { $0.canBecomeMain && $0.isVisible && !$0.isMiniaturized }) {
                 self.statistics.sampleMemory()
             }
-            if self.access != AXIsProcessTrusted() { self.refreshAccess() }
+            if self.access != AXIsProcessTrusted() || (self.access && self.insertion != .off && !self.commandReady) {
+                self.refreshAccess()
+            }
         }
         warmUp()
     }
@@ -312,12 +334,14 @@ final class Studio: ObservableObject {
     }
 
     func refreshAccess() {
-        access = AXIsProcessTrusted()
-        if access && insertion != .off {
-            commandReady = command.listen { [weak self] in self?.doubleCommand() }
+        let trusted = AXIsProcessTrusted()
+        if access != trusted { access = trusted }
+        if trusted && insertion != .off {
+            let ready = command.listen { [weak self] in self?.doubleCommand() }
+            if commandReady != ready { commandReady = ready }
         } else {
             command.cancel()
-            commandReady = false
+            if commandReady { commandReady = false }
             if wantsInsertion { interruptDictation() }
         }
     }
@@ -858,9 +882,11 @@ final class Studio: ObservableObject {
         unsavedSessions.removeAll()
     }
 
-    func enableInsertion() {
+    func openAccessibilitySettings() {
         refreshAccess()
-        if !AXIsProcessTrusted() {
+        guard !access else { return }
+        let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+        if settings.map({ NSWorkspace.shared.open($0) }) != true {
             let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(options)
         }

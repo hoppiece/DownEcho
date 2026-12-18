@@ -15,15 +15,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     init(studio: Studio) { self.studio = studio }
 
     func install() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        let menu = NSMenu()
-        menu.delegate = self
-        menu.autoenablesItems = false
-        item.menu = menu
-        self.item = item
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(refresh),
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         subscription = Publishers.CombineLatest4(studio.$phase, studio.$recording, studio.$error, studio.$interfaceLanguage)
+            .combineLatest(studio.$statusVisibility)
             .receive(on: RunLoop.main).sink { [weak self] _ in self?.refresh() }
         refresh()
     }
@@ -33,6 +28,19 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     @objc private func refresh() {
         timer?.invalidate()
         timer = nil
+        guard studio.statusVisibility.showsIcon(busy: studio.busy) else {
+            if let item { NSStatusBar.system.removeStatusItem(item) }
+            item = nil
+            return
+        }
+        if item == nil {
+            let menu = NSMenu()
+            menu.delegate = self
+            menu.autoenablesItems = false
+            let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            status.menu = menu
+            item = status
+        }
         guard let button = item?.button else { return }
         let title = recording ? L("録音中") : (studio.error != nil ? L("DownEcho を確認") : studio.phase.title)
         button.toolTip = title
