@@ -7,3 +7,7 @@ See Resources/Licenses/Models.txt and the adjacent license and notice files.
 Built with PLaMo
 Translation code adapted from ClipBabel (https://github.com/hoppiece/ClipBabel),
 licensed under Apache-2.0. Modified for per-cue translation in DownEcho.
+
+HaasCoreML from Third Intelligence's Haas-ASR project (Apache-2.0).
+Modified for emission timestamps, model cache isolation and CLT compatibility.
+https://github.com/third-intelligence/Haas-ASR

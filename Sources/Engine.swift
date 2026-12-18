@@ -197,13 +197,22 @@ struct PhraseReview {
 }
 
 final class Decoder {
+    let model: ASRModel
+    private var haas: HaasEngine?
     private var session: OpaquePointer?
     var backend: String {
+        if haas != nil { return "Core ML" }
         guard let session else { return "—" }
         return String(cString: transcribe_model_backend(transcribe_get_model(session)))
     }
 
-    init(directory: URL, contextLimit: Int32 = 0) throws {
+    init(directory: URL, contextLimit: Int32 = 0, model: ASRModel = .cohere,
+         haasDirectory: URL = HaasModels.directory) throws {
+        self.model = model
+        if model == .haas {
+            haas = try HaasEngine(directory: haasDirectory)
+            return
+        }
         try check(backendStatus, L("推論エンジンを初期化できません"))
         var params = transcribe_model_load_params()
         transcribe_model_load_params_init(&params)
@@ -218,6 +227,7 @@ final class Decoder {
     // A SwiftUI delegate can outlive C++ static destructors on NSApp exit.
     // Release session-owned Metal buffers while the device is still alive.
     func close() {
+        haas = nil
         guard let active = session else { return }
         session = nil
         transcribe_close(active)
@@ -277,8 +287,42 @@ final class Decoder {
     // Called only on the serial recognition queue. No sockets or audio files.
     func decode(_ pcm: [Float], clean: Bool, language: SpeechLanguage, timing: Bool,
                 splitsLeft: Int = 2, refineTiming: Bool = true) throws -> Recognition {
-        guard let session else { throw Problem(L("音声認識エンジンは終了しました。")) }
         guard pcm.count >= 320 else { return Recognition(text: "", words: []) }
+        let result: Recognition
+        if let haas {
+            result = try haas.decode(pcm, clean: clean, timing: timing)
+        } else {
+            result = try cohere(pcm, clean: clean, language: language, timing: timing)
+        }
+        let text = result.text
+        let repeating = Recognition.repeating(text)
+        let incomplete = result.incomplete || repeating
+        // At most two levels (7 calls), each with new audio boundaries.
+        // A preview never competes with a final result for recovery work.
+        if incomplete, splitsLeft > 0, pcm.count >= 38_400 {
+            let cut = quietCut(pcm, from: 0, to: pcm.count)
+            let left = try decode(Array(pcm[..<cut]), clean: clean, language: language, timing: timing,
+                                  splitsLeft: splitsLeft - 1, refineTiming: refineTiming)
+            let right = try decode(Array(pcm[cut...]), clean: clean, language: language, timing: timing,
+                                   splitsLeft: splitsLeft - 1, refineTiming: refineTiming)
+            return left.joined(with: right, offsetMS: cut / 16)
+        }
+        if repeating {
+            return Recognition(text: "", words: [], incomplete: true)
+        }
+        var alignment = result.words
+        // Auto may group an entire Japanese sentence into one word. Recover
+        // token boundaries for speaker turns, keeping the original text.
+        if model == .cohere && refineTiming && !incomplete && timing && language == .auto &&
+            TimedWord.needsRefinement(alignment, text: text),
+            let detail = try? decode(pcm, clean: clean, language: .ja, timing: true, splitsLeft: 0) {
+            alignment = TimedWord.refine(alignment, text: text, detail: detail)
+        }
+        return Recognition(text: text, words: alignment, incomplete: incomplete)
+    }
+
+    private func cohere(_ pcm: [Float], clean: Bool, language: SpeechLanguage, timing: Bool) throws -> Recognition {
+        guard let session else { throw Problem(L("音声認識エンジンは終了しました。")) }
         var params = transcribe_run_params()
         transcribe_run_params_init(&params)
         params.timestamps = timing ? TRANSCRIBE_TIMESTAMPS_WORD : TRANSCRIBE_TIMESTAMPS_NONE
@@ -295,30 +339,8 @@ final class Decoder {
         if !partial { try check(status, L("音声認識に失敗しました")) }
         let text = transcribe_full_text(session).map { String(cString: $0) }?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let repeating = Recognition.repeating(text)
-        let incomplete = partial || transcribe_was_truncated(session) || repeating
-        // At most two levels (7 calls), each with new audio boundaries.
-        // A preview never competes with a final result for recovery work.
-        if incomplete, splitsLeft > 0, pcm.count >= 38_400 {
-            let cut = quietCut(pcm, from: 0, to: pcm.count)
-            let left = try decode(Array(pcm[..<cut]), clean: clean, language: language, timing: timing,
-                                  splitsLeft: splitsLeft - 1, refineTiming: refineTiming)
-            let right = try decode(Array(pcm[cut...]), clean: clean, language: language, timing: timing,
-                                   splitsLeft: splitsLeft - 1, refineTiming: refineTiming)
-            return left.joined(with: right, offsetMS: cut / 16)
-        }
-        if repeating {
-            return Recognition(text: "", words: [], incomplete: true)
-        }
-        var alignment = timing ? words() : []
-        // Auto may group an entire Japanese sentence into one word. Recover
-        // token boundaries for speaker turns, keeping the original text.
-        if refineTiming && !incomplete && timing && language == .auto &&
-            TimedWord.needsRefinement(alignment, text: text),
-            let detail = try? decode(pcm, clean: clean, language: .ja, timing: true, splitsLeft: 0) {
-            alignment = TimedWord.refine(alignment, text: text, detail: detail)
-        }
-        return Recognition(text: text, words: alignment, incomplete: incomplete)
+        return Recognition(text: text, words: timing ? words() : [],
+                           incomplete: partial || transcribe_was_truncated(session))
     }
 
     // Read before the next transcribe_run replaces the session-owned text.

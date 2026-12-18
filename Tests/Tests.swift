@@ -64,6 +64,7 @@ struct Tests {
         try checkTranscriptLayout()
         try checkInvariants()
         try checkModels()
+        try checkHaasModels()
         try checkTranslation()
         try checkPlaybackReference()
         let englishWords = ["We", "will", "start", "at", "ten."].enumerated().map { i, text in
@@ -476,6 +477,10 @@ struct Tests {
         try file.read(into: mono)
         let resampler = Resampler()
         let samples = try resampler.convert(mono) + resampler.drain()
+        if let i = CommandLine.arguments.firstIndex(of: "--haas") {
+            guard i + 1 < CommandLine.arguments.count else { throw Problem("Expected --haas MODEL_DIRECTORY") }
+            try checkHaasInference(samples, root: root, directory: URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+        }
         let other = try AVAudioFile(forReading: URL(fileURLWithPath: CommandLine.arguments[3]))
         let otherBuffer = AVAudioPCMBuffer(pcmFormat: other.processingFormat, frameCapacity: UInt32(other.length))!
         try other.read(into: otherBuffer)

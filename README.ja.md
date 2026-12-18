@@ -14,6 +14,7 @@ macOS 15 以降が必要です。[GitHub Releases](https://github.com/hoppiece/D
 
 ## 使い方
 
+- **音声認識モデル**　停止中にサイドバーの **モデル** から選びます。日英混在には既定の **Cohere 2**、日本語のみなら **Haas-ja-v1.5** も使えます。Haas は初回選択時に確認してから約 1.30 GB を取得します。
 - **会議や動画**　サイドバーで入力元を選び、**開始** または `⌃⌥スペース` で文字起こしを始めます。Mac の音声はアプリ単位でも選べます。通話アプリをミュートしても DownEcho のマイク入力は続きます。
 - **録音と再生**　開始前に **録音を保存** をオンにすると、モノラルの WAV が残ります。音声と書き出した SRT を一緒に `⌘O` で開くと、再認識せずに字幕から該当箇所を再生できます。
 - **音声入力**　ほかのアプリの入力欄で、左右どちらか同じ `⌘` キーを 2 回押して開始・停止します。アクセシビリティの許可が必要です。
@@ -37,7 +38,7 @@ cd DownEcho
 open .build/DownEcho.app
 ```
 
-音声モデルを同梱する場合は `./build.sh` を実行します。どちらも翻訳モデルは別途取得します。依存ファイルは [Dependencies.lock](Dependencies.lock) の SHA-256 で検証します。手元のビルドは既定でアドホック署名になるため、更新時に macOS の許可を求められる場合があります。[開発とテスト](CONTRIBUTING.md)
+音声モデルを同梱する場合は `./build.sh` を実行します。どちらも Haas と翻訳モデルは別途取得します。依存ファイルは [Dependencies.lock](Dependencies.lock) の SHA-256 で検証します。手元のビルドは既定でアドホック署名になるため、更新時に macOS の許可を求められる場合があります。[開発とテスト](CONTRIBUTING.md)
 
 ## 権限とプライバシー
 
@@ -48,6 +49,7 @@ open .build/DownEcho.app
 | コンポーネント | 役割 | 量子化 / 実行基盤 | ライセンス |
 | --- | --- | --- | --- |
 | [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) · [論文](https://arxiv.org/abs/2612.19230) | 音声認識（2B） | `Q8_0` GGUF | Apache-2.0 |
+| [Haas-ja-v1.5](https://huggingface.co/third-intelligence/Haas-ja-v1.5) · [Haas-ASR](https://github.com/third-intelligence/Haas-ASR/tree/main/ondevice/coreml) | 日本語の音声認識（任意） | [FP16 Core ML](https://huggingface.co/third-intelligence/Haas-ja-v1.5-CoreML) | Apache-2.0 |
 | [NVIDIA Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) · [論文](https://arxiv.org/abs/2611.12246) | 話者分離（最大 8 人/系統） | `BF16` GGUF | OpenMDW-1.1 |
 | [Silero VAD v6.2](https://github.com/snakers4/silero-vad/tree/v6.2) | 発話区間検出（32 ms） | `F32` GGUF | MIT |
 | [PLaMo 3 Translate 0.8B](https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF) / [2B](https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF) | 途中訳 / 確定訳 | `Q4_K_M` GGUF | [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-ja) |

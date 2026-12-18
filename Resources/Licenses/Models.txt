@@ -30,3 +30,9 @@ See LICENSE-llama.txt.
 Microphone processing: SpeexDSP 1.2.1 (BSD), statically linked.
 https://github.com/xiph/speexdsp/tree/SpeexDSP-1.2.1
 See LICENSE-speexdsp.txt for the upstream license and file notices.
+
+Optional Japanese ASR: Haas-ja-v1.5 by Third Intelligence (Core ML FP16).
+Weights and Swift inference code: Apache-2.0 (see LICENSE-haas.txt).
+https://huggingface.co/third-intelligence/Haas-ja-v1.5
+https://huggingface.co/third-intelligence/Haas-ja-v1.5-CoreML
+https://github.com/third-intelligence/Haas-ASR/tree/b4c7a4febb51c91ca8ec9d11e1851ae61022866c/ondevice/coreml
