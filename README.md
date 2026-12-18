@@ -4,9 +4,15 @@
 
 A macOS application for local speech recognition and speaker diarization of microphone input, Mac audio, and audio files on Apple silicon.
 
-All inference runs on-device via `transcribe.cpp` (`ggml`), combining **Cohere Transcribe 2** (2B `Q8_0`), **NVIDIA Nemotron 3 Diarization** (`BF16`), and **Silero VAD v6.2** (`F32`) in a single native binary—no cloud API, Python runtime, or virtual audio driver. Model weights are bundled at build time and the app contains no runtime networking code, so audio and transcripts never leave the machine.
+All inference runs on-device via `transcribe.cpp` (`ggml`), combining **Cohere Transcribe 2** (2B `Q8_0`), **NVIDIA Nemotron 3 Diarization** (`BF16`), and **Silero VAD v6.2** (`F32`) in a single native binary—no cloud API, Python runtime, or virtual audio driver. Audio and transcripts stay on the Mac.
 
 ![A sample conversation. Drafts become speaker turns, then the selected passage is highlighted during replay.](docs/images/demo-en.gif)
+
+## Install
+
+On an Apple silicon Mac running macOS 15 or later, download **DownEcho-macOS-arm64.zip** from [GitHub Releases](https://github.com/hoppiece/DownEcho/releases/latest). Unzip it and move **DownEcho.app** to Applications.
+
+On first launch, choose **Download** to fetch three models from Hugging Face (2.55 GB total). DownEcho checks their sizes and SHA-256 digests and stores them in `~/Library/Application Support/DownEcho/Models/`. Subsequent launches work offline.
 
 ## Capabilities
 
@@ -16,7 +22,7 @@ All inference runs on-device via `transcribe.cpp` (`ggml`), combining **Cohere T
 - **Double-⌘ dictation**: Double-tap the same `⌘` key in another app's text field to dictate from the microphone. Requires Accessibility access and pastes via a temporary pasteboard lease that restores prior contents.
 - **Bilingual UI**: English and Japanese interface, configured independently of the speech recognition language.
 
-## Build
+## Build from source
 
 Requires Apple silicon, macOS 15 or later, and Xcode or Command Line Tools with Swift 6.
 

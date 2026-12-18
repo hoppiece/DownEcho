@@ -4,9 +4,15 @@
 
 Apple Silicon 搭載の Mac で、マイク入力・Mac の再生音・音声ファイルをローカルで話者分離し文字起こしする macOS アプリです。
 
-**Cohere Transcribe 2**（2B `Q8_0`）、**NVIDIA Nemotron 3 Diarization**（`BF16`）、**Silero VAD v6.2**（`F32`）を `transcribe.cpp`（`ggml`）経由で単一のネイティブアプリに統合しています。クラウド API・仮想オーディオドライバは不要です。モデルの重みはビルド時にアプリ内へ同梱され、実行時の通信コードを持たないため、音声や認識結果が外部へ送信されることはありません。
+**Cohere Transcribe 2**（2B `Q8_0`）、**NVIDIA Nemotron 3 Diarization**（`BF16`）、**Silero VAD v6.2**（`F32`）を `transcribe.cpp`（`ggml`）経由で単一のネイティブアプリに統合しています。クラウド API・仮想オーディオドライバは不要です。音声と認識結果は Mac 内で処理します。
 
 ![架空の会話を使った動作例。途中結果が話者ごとに確定し、録音を聞き返すと該当箇所が青くなります。](docs/images/demo-ja.gif)
+
+## インストール
+
+Apple Silicon 搭載 Mac、macOS 15 以降に対応します。[GitHub Releases](https://github.com/hoppiece/DownEcho/releases/latest) から **DownEcho-macOS-arm64.zip** をダウンロードし、展開した **DownEcho.app** を「アプリケーション」に移動します。
+
+初回に「ダウンロード」を押すと、Hugging Face から 3 モデル（計約 2.55 GB）を取得します。サイズと SHA-256 を検証し、`~/Library/Application Support/DownEcho/Models/` に保存します。以後はオフラインで使用できます。
 
 ## 主な機能
 
@@ -16,7 +22,7 @@ Apple Silicon 搭載の Mac で、マイク入力・Mac の再生音・音声フ
 - **⌘ 2回押しでの音声入力**: 他のアプリの入力欄で同じ `⌘` キーを 2 回押すと、マイク音声を認識して貼り付けます（アクセシビリティ許可が必要）。元のクリップボード内容を退避・復元します。
 - **日英 UI**: アプリの表示言語と音声認識の対象言語を独立して切り替えられます。
 
-## ビルド
+## ソースからビルド
 
 Apple Silicon 搭載 Mac、macOS 15 以降、Swift 6 を含む Xcode または Command Line Tools が必要です。
 
