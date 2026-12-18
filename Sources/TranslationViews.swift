@@ -43,21 +43,17 @@ struct TranslationSwitch: View {
     }
 }
 
-struct TranslationSettings: View {
+struct TranslationSetup: View {
     @ObservedObject var translation: Translation
-    var body: some View {
-        Button(L("翻訳モデル…")) {
-            translation.prepare(enable: false)
-        }
-        .disabled(!translation.canPresentSetup)
-        .sheet(isPresented: $translation.settingsSetup) { TranslationSetup(translation: translation) }
-    }
-}
-
-private struct TranslationSetup: View {
-    @ObservedObject var translation: Translation
+    var fromSettings = false
     @Environment(\.dismiss) private var dismiss
     @State private var agreed = false
+
+    private func close() {
+        if translation.phase != .ready { translation.cancelSetup() }
+        if fromSettings { translation.settingsSetup = false }
+        else { dismiss() }
+    }
 
     private func size(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 
@@ -92,9 +88,9 @@ private struct TranslationSetup: View {
                 Text("Built with PLaMo").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 if translation.phase == .ready {
-                    Button(L("完了")) { dismiss() }.keyboardShortcut(.defaultAction)
+                    Button(fromSettings ? L("戻る") : L("完了")) { close() }.keyboardShortcut(.defaultAction)
                 } else {
-                    Button(L("キャンセル")) { translation.cancelSetup(); dismiss() }.keyboardShortcut(.cancelAction)
+                    Button(L("キャンセル")) { close() }.keyboardShortcut(.cancelAction)
                     if translation.phase == .consent || translation.phase == .failed {
                         Button(translation.size > 0 ? L("ダウンロード（%@）", size(translation.size)) : L("再試行")) {
                             translation.install()

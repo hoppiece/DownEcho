@@ -285,17 +285,17 @@ struct Preferences: View {
                     Text(L("上下")).tag(false)
                     Text(L("左右")).tag(true)
                 }.pickerStyle(.segmented).fixedSize()
-                TranslationSettings(translation: studio.translation)
                 Button(L("モデルとライセンス…")) { models = true }
             }
         }
-        .formStyle(.grouped).frame(width: 470, height: 645)
-        .sheet(isPresented: $models) { ModelDetails(studio: studio) }
+        .formStyle(.grouped).frame(width: 470, height: 605)
+        .sheet(isPresented: $models) { ModelDetails(studio: studio, translation: studio.translation) }
     }
 }
 
 private struct ModelDetails: View {
     @ObservedObject var studio: Studio
+    @ObservedObject var translation: Translation
     @Environment(\.dismiss) private var dismiss
     @State private var document: String?
     @State private var content = ""
@@ -310,6 +310,19 @@ private struct ModelDetails: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            if translation.settingsSetup {
+                TranslationSetup(translation: translation, fromSettings: true)
+            } else {
+                modelList
+            }
+        }
+        .onDisappear {
+            if translation.settingsSetup { translation.cancelSetup() }
+        }
+    }
+
+    private var modelList: some View {
         VStack(alignment: .leading, spacing: 16) {
             if let document {
                 Button(L("戻る"), systemImage: "chevron.left") { self.document = nil }
@@ -338,6 +351,16 @@ private struct ModelDetails: View {
                         license("OpenMDW 1.1", "Licenses/LICENSE-nemotron.txt")
                     }
                     GridRow {
+                        Text(L("翻訳"))
+                        Text("PLaMo 3 Translate")
+                        Button(translation.consented ? L("詳細とライセンス…") : L("ダウンロード…")) {
+                            translation.prepare(enable: false)
+                        }
+                        .buttonStyle(.link)
+                        .disabled(!translation.canPresentSetup)
+                        .accessibilityHint(L("翻訳モデルと利用条件を確認します。"))
+                    }
+                    GridRow {
                         Text(L("実行環境"))
                         Text(studio.backend.isEmpty ? L("読み込み中") : studio.backend)
                     }
@@ -362,6 +385,6 @@ private struct ModelDetails: View {
                 Spacer()
                 Button(L("完了")) { dismiss() }.keyboardShortcut(.defaultAction)
             }
-        }.padding(22).frame(width: 530, height: document == nil ? 330 : 490)
+        }.padding(22).frame(width: 544, height: document == nil ? 365 : 490)
     }
 }

@@ -320,7 +320,10 @@
 "原文と訳文" = "Original and translation";
 "上下" = "Stacked";
 "左右" = "Side by side";
-"翻訳モデル…" = "Translation Models…";
+"翻訳" = "Translation";
+"詳細とライセンス…" = "Details and License…";
+"ダウンロード…" = "Download…";
+"翻訳モデルと利用条件を確認します。" = "Review translation models and license terms.";
 "途中の翻訳" = "Drafts";
 "確定した翻訳" = "Final translations";
 "PLaMo コミュニティライセンス ↗" = "PLaMo Community License ↗";
