@@ -135,50 +135,59 @@ private enum RowStyle {
         .font: font, .paragraphStyle: paragraph, .foregroundColor: NSColor.labelColor
     ]
     static let provisional = regular.merging([.foregroundColor: NSColor.secondaryLabelColor]) { _, new in new }
-    static func body(_ block: TranscriptBlock, translations: [UUID: TranslationResult], active: Set<UUID> = []) -> NSAttributedString {
-        if block.text.isEmpty { return NSAttributedString(string: L("未認識"), attributes: provisional) }
-        let body = NSMutableAttributedString(string: block.text, attributes: regular)
+    struct TextPair {
+        let body: NSAttributedString
+        let translation: NSAttributedString?
+    }
+
+    static func text(_ block: TranscriptBlock, translations: [UUID: TranslationResult],
+                     split: Bool, active: Set<UUID> = []) -> TextPair {
+        let body = block.text.isEmpty ? NSMutableAttributedString(string: L("未認識"), attributes: provisional)
+                                      : NSMutableAttributedString(string: block.text, attributes: regular)
         for (line, range) in zip(block.lines, block.ranges) {
             if line.preview { body.setAttributes(provisional, range: range) }
             if block.lines.count > 1 && active.contains(line.id) {
                 body.addAttribute(.backgroundColor, value: NSColor.controlAccentColor.withAlphaComponent(0.22), range: range)
             }
         }
+        let translation = split ? NSMutableAttributedString() : body
         var first = true
         for line in block.lines {
             guard let result = translations[line.id] else { continue }
             let value = result.text
             var style = provisional
-            style[.font] = NSFont.systemFont(ofSize: 14)
-            if result.draft { style[.foregroundColor] = NSColor.tertiaryLabelColor }
+            style[.font] = split ? font : NSFont.systemFont(ofSize: 14)
+            if !result.draft {
+                style[.foregroundColor] = NSColor.labelColor.withAlphaComponent(split ? 0.85 : 0.70)
+            }
             if active.contains(line.id) {
                 style[.backgroundColor] = NSColor.controlAccentColor.withAlphaComponent(0.15)
             }
-            let separator = first ? "\n" : (body.string.last.map { a in
+            let separator = first ? (split ? "" : "\n") : (translation.string.last.map { a in
                 value.first.map { Transcript.needsSpace(a, $0) } ?? false
             } == true ? " " : "")
-            body.append(NSAttributedString(string: separator + value, attributes: style))
+            translation.append(NSAttributedString(string: separator + value, attributes: style))
             first = false
         }
-        return body
+        return TextPair(body: body, translation: split && !first ? translation : nil)
     }
     static func field() -> NSTextField {
         let text = NSTextField(wrappingLabelWithString: "")
         text.isSelectable = true
+        // A plain field editor flattens colors, font sizes and line spacing on click.
+        text.allowsEditingTextAttributes = true
         text.lineBreakMode = .byWordWrapping
         text.maximumNumberOfLines = 0
         text.font = font
         return text
-    }
-    static func inset(_ width: CGFloat) -> CGFloat { max(24, floor((width - 830) / 2)) }
-    static func textWidth(_ width: CGFloat, play: Bool) -> CGFloat {
-        max(80, min(830, width - 48) - (play ? 28 : 0))
     }
 }
 
 private final class TranscriptCell: NSTableCellView {
     static let reuse = NSUserInterfaceItemIdentifier("utterance")
     private let bodyField = RowStyle.field()
+    private let translationField = RowStyle.field()
+    private var split = false
     private let timeButton = NSButton()
     private let play = NSButton()
     private let copyButton = NSButton()
@@ -222,6 +231,7 @@ private final class TranscriptCell: NSTableCellView {
         warning.contentTintColor = .systemOrange
         addSubview(source)
         addSubview(bodyField)
+        addSubview(translationField)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -246,11 +256,17 @@ private final class TranscriptCell: NSTableCellView {
             setSymbol(pencil, "pencil", L("編集"))
         }
         let values = next.lines.map { studio.translation.results[$0.id] }
-        if block?.lines != next.lines || playing != highlighted || language != studio.interfaceLanguage || values != translated {
+        if block?.lines != next.lines || playing != highlighted || language != studio.interfaceLanguage ||
+            values != translated || split != panel.split {
+            split = panel.split
             translated = values
             language = studio.interfaceLanguage
             highlighted = playing
-            bodyField.attributedStringValue = RowStyle.body(next, translations: studio.translation.results, active: playing)
+            let text = RowStyle.text(next, translations: studio.translation.results, split: split, active: playing)
+            bodyField.attributedStringValue = text.body
+            translationField.isHidden = text.translation == nil
+            if let translation = text.translation { translationField.attributedStringValue = translation }
+            else if !translationField.stringValue.isEmpty { translationField.stringValue = "" }
         }
         block = next
         play.isHidden = !hasMedia || busy
@@ -308,8 +324,9 @@ private final class TranscriptCell: NSTableCellView {
 
     override func layout() {
         super.layout()
-        let inset = RowStyle.inset(bounds.width)
-        let left = inset + (hasMedia ? 28 : 0)
+        let columns = TranscriptColumns(bounds.width, play: hasMedia, split: split)
+        let inset = columns.inset
+        let left = columns.left
         let right = bounds.width - inset
         let y = isFlipped ? 9 : bounds.height - 29
         timeButton.frame = NSRect(x: right - 66, y: y, width: 66, height: 20)
@@ -328,15 +345,19 @@ private final class TranscriptCell: NSTableCellView {
             remaining -= 1
         }
         source.frame = NSRect(x: x, y: y + 2, width: max(0, end - x), height: 16)
-        let width = RowStyle.textWidth(bounds.width, play: hasMedia)
-        bodyField.frame = NSRect(x: left - 2, y: isFlipped ? 32 : 10, width: width, height: max(1,bounds.height - 42))
+        let frame = NSRect(x: left - 2, y: isFlipped ? 32 : 10, width: columns.width, height: max(1, bounds.height - 42))
+        bodyField.frame = frame
+        if !translationField.isHidden {
+            translationField.frame = frame.offsetBy(dx: columns.rightColumn - left, dy: 0)
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         if active {
             NSColor.controlAccentColor.withAlphaComponent(0.10).setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: RowStyle.inset(bounds.width) - 12, dy: 1),
+            let columns = TranscriptColumns(bounds.width, play: hasMedia, split: split)
+            NSBezierPath(roundedRect: bounds.insetBy(dx: columns.inset - 12, dy: 1),
                          xRadius: 6, yRadius: 6).fill()
         }
     }
@@ -407,6 +428,7 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
     private let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("text"))
     private let jump = NSButton()
     private let measure = RowStyle.field()
+    private(set) var split = false
     private var translationRevision = 0
     private var transcript = TranscriptLayout()
     private var rows: [TranscriptBlock] { transcript.blocks }
@@ -417,6 +439,10 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
     private var lastSize = NSSize.zero
     private var deferredResize = false
     private var tail = TailFollow()
+    private var motion: CADisplayLink?
+    private var startTime: CFTimeInterval = 0
+    private var startY: CGFloat = 0
+    private var destination: CGFloat = 0
     private var changing = false
     private var dragging = false
     private var lastY: CGFloat = 0
@@ -506,7 +532,8 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
         let contentWidth = max(1, min(width, scroll.contentSize.width))
         let resized = abs(contentWidth - column.width) >= 0.5
         if resized {
-            let widthChanged = RowStyle.textWidth(column.width, play: false) != RowStyle.textWidth(contentWidth, play: false)
+            let widthChanged = TranscriptColumns(column.width, play: false, split: split).width !=
+                TranscriptColumns(contentWidth, play: false, split: split).width
             column.width = contentWidth
             if widthChanged {
                 deferredResize = inLiveResize
@@ -528,10 +555,13 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
         guard rows.indices.contains(row) else { return 65 }
         let line = rows[row]
         if let cached = heights[line.id] { return cached }
-        let w = RowStyle.textWidth(column.width, play: media.contains(line.first.session))
-        measure.attributedStringValue = RowStyle.body(line, translations: studio?.translation.results ?? [:])
-        let size = measure.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: w, height: 1_000_000))
-        let h = 44 + ceil(max(19, size?.height ?? 19))
+        let w = TranscriptColumns(column.width, play: media.contains(line.first.session), split: split).width
+        let text = RowStyle.text(line, translations: studio?.translation.results ?? [:], split: split)
+        func height(_ value: NSAttributedString) -> CGFloat {
+            measure.attributedStringValue = value
+            return measure.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: w, height: 1_000_000)).height ?? 19
+        }
+        let h = 44 + ceil(max(19, height(text.body), text.translation.map(height) ?? 0))
         heights[line.id] = h
         return h
     }
@@ -555,24 +585,30 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
     // Snapshot the first visible row before a draft grows or shrinks. A
     // reader inspecting older text should not jump when the last row wraps.
     private func anchor() -> (UUID, CGFloat)? {
-        guard !rows.isEmpty, !tail.enabled || reviewing else { return nil }
+        guard !rows.isEmpty else { return nil }
         let y = scroll.contentView.bounds.minY
         let row = table.row(at: NSPoint(x: 1,y: max(0,y)))
         guard rows.indices.contains(row) else { return nil }
         return (rows[row].id, y - table.rect(ofRow: row).minY)
     }
 
+    private func position(_ previous: (UUID, CGFloat)?) -> CGFloat? {
+        guard let previous, let index = transcript.positions[previous.0] else { return nil }
+        return table.rect(ofRow: index).minY + previous.1
+    }
+
     private func restore(_ previous: (UUID, CGFloat)?) {
-        guard let previous, let index = transcript.positions[previous.0] else { return }
-        move(to: table.rect(ofRow: index).minY + previous.1)
+        if let y = position(previous) { move(to: y) }
     }
 
     func update(_ studio: Studio, cursor: PlaybackCursor, edit: @escaping (TranscriptBlock) -> Void) {
         self.studio = studio
         self.edit = edit
         let nextActive = Set(cursor.active.map(\.id))
-        let translated = studio.translation.changes.since(translationRevision)
-        let translationChanged = translationRevision != studio.translation.changes.revision
+        let nextSplit = studio.sideBySide && studio.translation.enabled
+        let layoutChanged = nextSplit != split
+        let translated = layoutChanged ? nil : studio.translation.changes.since(translationRevision)
+        let translationChanged = layoutChanged || translationRevision != studio.translation.changes.revision
         translationRevision = studio.translation.changes.revision
         let dataChanged = revision != studio.changes.revision || transcript.count != studio.lines.count
         let flagsChanged = absolute != studio.absolute || busy != studio.busy
@@ -590,8 +626,14 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
             tail.enabled = true
             followingAudio = false
         }
-        if !studio.busy && seek { reviewing = true; followingAudio = true }
+        if !studio.busy && seek {
+            reviewing = true
+            followingAudio = true
+            resetTail()
+        }
         let previous = anchor()
+        let oldY = scroll.contentView.bounds.minY
+        split = nextSplit
         let oldMedia = media
         let activeChanges = active.symmetricDifference(nextActive)
         var refreshFrom = flagsChanged ? 0 : Int.max
@@ -629,9 +671,17 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
                     if !changed.isEmpty { table.noteHeightOfRows(withIndexesChanged: changed) }
                 }
             }
-            if !dragging {
-                if !reviewing && tail.enabled { pin() }
-                else if !changed.isEmpty { restore(previous) }
+            if rows.isEmpty {
+                resetTail()
+                tail.enabled = true
+            } else if !dragging {
+                if !reviewing && tail.enabled {
+                    if oldCount == 0 || layoutChanged || translated == nil || oldMedia != media {
+                        pin()
+                    } else {
+                        follow(from: position(previous) ?? oldY)
+                    }
+                } else if !changed.isEmpty { restore(previous) }
             }
         }
         if reviewing && followingAudio && !dragging && (seek || cueChanged) { reveal() }
@@ -642,10 +692,13 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
         guard let focus, let index = transcript.positions[focus] else { return nil }
         return table.rect(ofRow: index)
     }
-    private var distance: CGFloat { max(0, table.frame.height - scroll.contentView.bounds.maxY) }
+    private var distance: CGFloat { max(0, bottom - scroll.contentView.bounds.minY) }
+    private var bottom: CGFloat {
+        max(0, table.frame.height + scroll.contentInsets.bottom - scroll.contentView.bounds.height)
+    }
     private func move(to y: CGFloat) {
-        let target = min(max(0, table.frame.height - scroll.contentView.bounds.height), max(0,y))
-        guard abs(scroll.contentView.bounds.minY - target) > 0.5 else { return }
+        let target = min(bottom, max(0,y))
+        guard abs(scroll.contentView.bounds.minY - target) > 0.01 else { return }
         let prior = changing
         changing = true
         scroll.contentView.scroll(to: NSPoint(x: 0,y: target))
@@ -653,7 +706,62 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
         lastY = scroll.contentView.bounds.minY
         changing = prior
     }
-    private func pin() { move(to: table.frame.height) }
+
+    private func stopMotion() {
+        motion?.invalidate()
+        motion = nil
+    }
+
+    private func resetTail() {
+        stopMotion()
+        if scroll.contentInsets.bottom != 0 { scroll.contentInsets.bottom = 0 }
+    }
+
+    private func pin() {
+        resetTail()
+        move(to: bottom)
+    }
+
+    private func follow(from origin: CGFloat) {
+        let height = scroll.contentView.bounds.height
+        let plan = TranscriptTail(origin: origin, end: table.frame.height, height: height)
+        if scroll.contentInsets.bottom != plan.padding { scroll.contentInsets.bottom = plan.padding }
+        // AppKit may already have clamped the clip view as rows disappeared.
+        move(to: origin)
+        let y = scroll.contentView.bounds.minY
+        let delta = plan.destination - y
+        guard delta > 1, delta < height, window?.isVisible == true,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            stopMotion()
+            move(to: plan.destination)
+            return
+        }
+        // A reply that only changes text color should not restart the animation.
+        if motion != nil && destination == plan.destination { return }
+        startTime = CACurrentMediaTime()
+        startY = y
+        destination = plan.destination
+        if motion == nil {
+            let link = displayLink(target: self, selector: #selector(step))
+            motion = link
+            link.add(to: .main, forMode: .common)
+        }
+    }
+
+    @objc private func step() {
+        let t = min(1, max(0, (CACurrentMediaTime() - startTime) / 0.16))
+        let remaining = (1 - t) * (1 - t)
+        let scale = window?.backingScaleFactor ?? 1
+        let y = destination - remaining * (destination - startY)
+        move(to: t == 1 ? destination : (y * scale).rounded() / scale)
+        if t >= 1 { stopMotion() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { stopMotion() }
+    }
+
     private func reveal() {
         guard let rect = targetRect else { return }
         let view = scroll.contentView.bounds
@@ -674,16 +782,21 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
         else { tail.enabled = true; pin() }
         updateJump()
     }
-    @objc private func startScroll() { dragging = true }
+    @objc private func startScroll() {
+        dragging = true
+        stopMotion()
+    }
     @objc private func stopScroll() {
         dragging = false
-        if !reviewing && tail.enabled { pin() }
+        if !reviewing && tail.enabled { move(to: bottom) }
+        else if scroll.contentView.bounds.maxY <= table.frame.height { resetTail() }
         updateJump()
     }
     @objc private func moved() {
         let y = scroll.contentView.bounds.minY
         defer { lastY = y }
         guard !changing, abs(y - lastY) >= 0.1 else { return }
+        stopMotion()
         if reviewing {
             followingAudio = false
         } else {

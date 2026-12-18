@@ -2,6 +2,7 @@ import Foundation
 
 extension Tests {
     static func checkTranscriptLayout() throws {
+        try checkTranscriptViewport()
         let session = UUID()
         func line(_ i: Int, _ text: String, _ speakers: [Int]? = [1], track: Track = .system) -> Line {
             Line(id: UUID(), track: track, start: Double(i), end: Double(i + 1),
@@ -79,5 +80,35 @@ extension Tests {
                     "interleaving at a paragraph boundary matches a full rebuild")
         _ = layout.update([], from: 0)
         try require(layout.blocks.isEmpty && layout.positions.isEmpty, "new document clears all display mappings")
+    }
+
+    private static func checkTranscriptViewport() throws {
+        for width: CGFloat in [518, 615, 878, 1000, 1600] {
+            for play in [false, true] {
+                let columns = TranscriptColumns(width, play: play, split: true)
+                let single = TranscriptColumns(width, play: play, split: false)
+                try require(columns.left >= 24 + (play ? 28 : 0) &&
+                            columns.rightColumn - columns.left - columns.width == 24 &&
+                            columns.rightColumn + columns.width <= width - columns.inset &&
+                            single.width == min(width - 48, 830) - (play ? 28 : 0),
+                            "equal columns clear playback and margins at width \(width) (media: \(play))")
+            }
+        }
+        var y: CGFloat = 910
+        let ends: [CGFloat] = [1450, 1390, 1430, 1390, 1410, 1390, 1327, 1450, 1470]
+        var path = [CGFloat]()
+        for end in ends {
+            let next = TranscriptTail(origin: y, end: end, height: 480)
+            guard next.destination + 480 >= end, next.destination >= y,
+                  next.padding <= 160, next.padding >= 0 else { throw Problem("tail bounced") }
+            y = next.destination
+            path.append(y)
+        }
+        try require(path == Array(repeating: CGFloat(970), count: 8) + [990],
+                    "draft edits, translation removal and a speaker merge never reverse the viewport")
+        let large = TranscriptTail(origin: 1400, end: 1000, height: 330)
+        let small = TranscriptTail(origin: 0, end: 100, height: 480)
+        try require(large.padding == 110 && large.destination == 780 && small.padding == 0 && small.destination == 0,
+                    "large corrections keep text visible and short transcripts stay at the top")
     }
 }

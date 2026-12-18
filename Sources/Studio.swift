@@ -89,6 +89,9 @@ final class Studio: ObservableObject {
     @Published var diarize = true {
         didSet { updateRecognition() }
     }
+    @Published var sideBySide = UserDefaults.standard.bool(forKey: "sideBySideTranslation") {
+        didSet { UserDefaults.standard.set(sideBySide, forKey: "sideBySideTranslation") }
+    }
     @Published var absolute = false
     @Published var keepAudio = false
     @Published private(set) var recordingFolder: URL?

@@ -64,3 +64,33 @@ struct TranscriptLayout {
         return first
     }
 }
+
+// Measurement and display must agree on wrapping, including the playback gutter.
+struct TranscriptColumns {
+    let inset: CGFloat
+    let left: CGFloat
+    let width: CGFloat
+    let rightColumn: CGFloat
+
+    init(_ available: CGFloat, play: Bool, split: Bool) {
+        let limit: CGFloat = split ? 1280 : 830
+        inset = max(24, floor((available - limit) / 2))
+        left = inset + (play ? 28 : 0)
+        let space = min(limit, available - 48) - (play ? 28 : 0)
+        width = max(80, split ? floor((space - 24) / 2) : space)
+        rightColumn = left + width + 24
+    }
+}
+
+// If a draft loses a few lines, leave that space below the text until the
+// next update fills it. Do not accumulate padding across successive changes.
+struct TranscriptTail {
+    let padding: CGFloat
+    let destination: CGFloat
+
+    init(origin: CGFloat, end: CGFloat, height: CGFloat) {
+        let gap = max(0, origin + height - end)
+        padding = origin > 0 ? min(gap, 180, floor(height / 3)) : 0
+        destination = max(0, end + padding - height)
+    }
+}

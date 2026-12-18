@@ -275,11 +275,15 @@ struct Preferences: View {
                 LabeledContent(L("開始・停止"), value: studio.shortcutReady ? L("⌃⌥スペース") : L("ショートカットを使用できません"))
             }
             Section {
+                Picker(L("原文と訳文"), selection: $studio.sideBySide) {
+                    Text(L("上下")).tag(false)
+                    Text(L("左右")).tag(true)
+                }.pickerStyle(.segmented).fixedSize()
                 TranslationSettings(translation: studio.translation)
                 Button(L("モデルとライセンス…")) { models = true }
             }
         }
-        .formStyle(.grouped).frame(width: 460, height: 510)
+        .formStyle(.grouped).frame(width: 460, height: 550)
         .sheet(isPresented: $models) { ModelDetails(studio: studio) }
     }
 }

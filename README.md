@@ -24,7 +24,7 @@ On first launch, choose **Download** to fetch three models from Hugging Face (2.
 
 ## Live translation (experimental)
 
-Turn on **Translate (Beta)** in the sidebar. Each translation appears below the original text. Choose automatic switching between Japanese and English or a fixed output language. PLaMo 3 Translate 0.8B produces drafts and 2B translates the final cues. Wording can change as speech and speaker boundaries settle. TXT, SRT and dictation into other apps retain the source text.
+Turn on **Translate (Beta)** in the sidebar. Translations appear below the original by default. For parallel columns, choose **Settings → Original and translation → Side by side**. Choose automatic switching between Japanese and English or a fixed output language. PLaMo 3 Translate 0.8B produces drafts and 2B translates the final cues. Wording can change as speech and speaker boundaries settle. TXT, SRT and dictation into other apps retain the source text.
 
 Translation starts off. The first time you enable it, or under **Settings → Translation Models**, review the [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en). The two models (2.38 GB total) download only after you agree. Check PFN’s terms for commercial use.
 

@@ -317,6 +317,9 @@
 "日英自動" = "Japanese ↔ English";
 "翻訳（実験的）" = "Translate (Beta)";
 "翻訳先" = "Translate to";
+"原文と訳文" = "Original and translation";
+"上下" = "Stacked";
+"左右" = "Side by side";
 "翻訳モデル…" = "Translation Models…";
 "途中の翻訳" = "Drafts";
 "確定した翻訳" = "Final translations";
