@@ -64,6 +64,7 @@ struct Tests {
         try checkTranscriptLayout()
         try checkInvariants()
         try checkModels()
+        try checkTranslation()
         try checkLiveSettings()
         try checkInputSwitch()
         let pause = Segmenter.Endpoint.pauseFrames

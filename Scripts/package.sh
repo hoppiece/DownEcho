@@ -14,6 +14,15 @@ cd "$temp"
 ditto -x -k "$zip" unpacked
 app="unpacked/DownEcho.app"
 codesign --verify --strict --deep "$app"
+service="$app/Contents/XPCServices/Translation.xpc"
+test "$(lipo -archs "$service/Contents/MacOS/Translation")" = arm64
+for key in CFBundleShortVersionString CFBundleVersion; do
+    test "$(plutil -extract "$key" raw "$app/Contents/Info.plist")" = "$(plutil -extract "$key" raw "$service/Contents/Info.plist")"
+done
+codesign -d --entitlements - --xml "$service" > service.plist
+/usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox' service.plist | grep -x true
+if grep -q 'com.apple.security.network' service.plist; then exit 1; fi
+test -s "$app/Contents/Resources/Licenses/LICENSE-llama.txt"
 test "$(lipo -archs "$app/Contents/MacOS/DownEcho")" = arm64
 test -z "$(find "$app" -iname '*.gguf' -print -quit)"
 version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"
@@ -27,7 +36,7 @@ done
 if [[ "$mode" == release ]]; then
     [[ "${APPLE_TEAM_ID:?}" =~ ^[A-Z0-9]{10}$ ]]
     [[ "${GITHUB_REF_NAME:?}" == "v$version" ]]
-    for component in "$app" "$app/Contents/Frameworks/CTranscribe.framework"; do
+    for component in "$app" "$service" "$app/Contents/Frameworks/"{CTranscribe,llama}.framework; do
         codesign --verify --strict -R="anchor apple generic and certificate leaf[subject.OU] = \"$APPLE_TEAM_ID\" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists" "$component"
     done
     codesign -d --entitlements - --xml "$app" > entitlements.plist

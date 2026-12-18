@@ -146,6 +146,7 @@ struct Sidebar: View {
                             .disabled(!studio.canAdjustSpeakers)
                             .accessibilityLabel(L("話者分離"))
                             .help(studio.phase == .live ? L("次の発話から反映") : L("入力元ごとに最大8人を識別"))
+                        TranslationSwitch(translation: studio.translation).disabled(studio.wantsInsertion)
                         Toggle(L("録音を保存"), isOn: Binding(
                             get: { studio.busy ? studio.recording : studio.keepAudio },
                             set: { enabled in
@@ -274,6 +275,7 @@ struct Preferences: View {
                 LabeledContent(L("開始・停止"), value: studio.shortcutReady ? L("⌃⌥スペース") : L("ショートカットを使用できません"))
             }
             Section {
+                TranslationSettings(translation: studio.translation)
                 Button(L("モデルとライセンス…")) { models = true }
             }
         }
@@ -334,6 +336,7 @@ private struct ModelDetails: View {
                 HStack(spacing: 16) {
                     license("DownEcho", "LICENSE")
                     license("transcribe.cpp", "Licenses/LICENSE-transcribe.txt")
+                    license("llama.cpp", "Licenses/LICENSE-llama.txt")
                     license("ggml", "Licenses/LICENSE-ggml.txt")
                     license(L("モデルの出典"), "Licenses/Models.txt")
                 }

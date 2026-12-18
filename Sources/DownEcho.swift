@@ -33,29 +33,32 @@ private struct PerformanceView: View {
             ViewThatFits(in: .horizontal) {
               HStack(spacing: 10) {
                 if let memory = statistics.memory {
-                    Label(bytes(memory.resident), systemImage: "memorychip")
+                    Label(bytes(memory.resident + statistics.translationMemory), systemImage: "memorychip")
                 }
                 if let rate = statistics.speed.total {
                     Text(String(format: "%.1f×", rate.factor))
                 }
               }.monospacedDigit().fixedSize()
               if let memory = statistics.memory {
-                  Text(bytes(memory.resident)).monospacedDigit().fixedSize()
+                  Text(bytes(memory.resident + statistics.translationMemory)).monospacedDigit().fixedSize()
               }
               Image(systemName: "memorychip")
             }
         }
         .buttonStyle(.plain).help(L("メモリと認識速度"))
         .accessibilityLabel(L("メモリと認識速度"))
-        .accessibilityValue([statistics.memory.map { bytes($0.resident) },
+        .accessibilityValue([statistics.memory.map { bytes($0.resident + statistics.translationMemory) },
                              statistics.speed.total.map { String(format: L("%.1f 倍"), $0.factor) }]
             .compactMap { $0 }.joined(separator: L("、")))
         .popover(isPresented: $expanded) {
             VStack(alignment: .leading, spacing: 9) {
                 Text(L("処理状況")).font(.headline)
                 if let memory = statistics.memory {
-                    LabeledContent(L("常駐メモリ"), value: bytes(memory.resident))
-                    LabeledContent(L("メモリフットプリント"), value: bytes(memory.footprint))
+                    LabeledContent(L("常駐メモリ"), value: bytes(memory.resident + statistics.translationMemory))
+                    if statistics.translationMemory > 0 {
+                        LabeledContent(L("うち翻訳プロセス（直近）"), value: bytes(statistics.translationMemory))
+                    }
+                    LabeledContent(L("メモリフットプリント（本体）"), value: bytes(memory.footprint))
                 }
                 if let rate = statistics.speed.total {
                     Divider()

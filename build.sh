@@ -1,12 +1,12 @@
 #!/bin/bash
-# Usage: ./build.sh [app|distribution|unit|test] [build-directory] [app-path or test flags]
+# Usage: ./build.sh [app|distribution|unit|test|translation] [build-directory] [app-path or test flags]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 MODE="${1:-app}"
 WORK="${2:-$ROOT/.build}"
 case "$MODE" in
-    app|distribution|unit|test) ;;
-    *) echo "Usage: ./build.sh [app|distribution|unit|test] [build-directory] [app-path or test flags]" >&2; exit 2 ;;
+    app|distribution|unit|test|translation) ;;
+    *) echo "Usage: ./build.sh [app|distribution|unit|test|translation] [build-directory] [app-path or test flags]" >&2; exit 2 ;;
 esac
 if [[ "$(uname -sm)" != "Darwin arm64" ]]; then
     echo "An Apple silicon Mac running macOS 15 or later is required." >&2
@@ -50,6 +50,7 @@ while read -r kind name sha url bytes; do
     case "$kind" in
         \#*|"") continue ;;
         runtime) runtime="$WORK/$name"; fetch "$runtime" "$sha" "$url" ;;
+        translation-runtime) llama="$WORK/$name"; fetch "$llama" "$sha" "$url" ;;
         model)
             if [[ "$MODE" == app || "$MODE" == test ]]; then
                 fetch "$WORK/models/$name" "$sha" "$url"
@@ -62,6 +63,8 @@ done < Dependencies.lock
 # Only use files unpacked from the verified archive for this build.
 unzip -oq "$runtime" -d "$temp"
 FW="$temp/TranscribeCpp.xcframework/macos-arm64_x86_64"
+unzip -oq "$llama" 'build-apple/llama.xcframework/macos-arm64_x86_64/*' -d "$temp"
+LLAMA="$temp/build-apple/llama.xcframework/macos-arm64_x86_64"
 FLAGS=(-swift-version 5 -target arm64-apple-macosx15.0 -module-cache-path "$WORK/cache")
 # Some CLT installations contain a duplicate SwiftBridging module.
 # Supply a build-local overlay without modifying the toolchain.
@@ -84,10 +87,11 @@ compileSwift() {
 plutil -lint Info.plist Resources/{ja,en}.lproj/{Localizable,InfoPlist}.strings
 if [[ "$MODE" == unit || "$MODE" == test ]]; then
     compileSwift -F "$FW" -typecheck Sources/*.swift
+    compileSwift -F "$LLAMA" -typecheck Sources/TranslationProtocol.swift Sources/TranslationService/*.swift
     optimization="-Onone"
     if [[ "$MODE" == test ]]; then optimization="-O"; fi
     compileSwift "$optimization" -F "$FW" -framework CTranscribe -Xlinker -rpath -Xlinker "$FW" \
-        Sources/{Localization,Models,Capture,Engine,Speakers,Pipeline,TranscriptLayout,Recording,Subtitles,Dictation}.swift Tests/*.swift -o "$temp/tests"
+        Sources/{Problem,Localization,Models,TranslationModels,TranslationProtocol,TranslationQueue,Capture,Engine,Speakers,Pipeline,TranscriptLayout,Recording,Subtitles,Dictation}.swift Tests/*.swift -o "$temp/tests"
     if [[ "$MODE" == unit ]]; then
         "$temp/tests" --unit
     else
@@ -101,19 +105,42 @@ fi
 bundle="$temp/DownEcho.app"
 resources="$bundle/Contents/Resources"
 mkdir -p "$bundle/Contents/"{MacOS,Frameworks} "$resources/Models" "$temp/DownEcho.iconset"
+identity="${DOWNECHO_SIGN_IDENTITY:--}"
+xpc="$bundle/Contents/XPCServices/Translation.xpc"
+mkdir -p "$xpc/Contents/MacOS"
+cp Info.plist "$bundle/Contents/"
+cp Resources/Translation-Info.plist "$xpc/Contents/Info.plist"
+for key in CFBundleShortVersionString CFBundleVersion; do
+    plutil -insert "$key" -string "$(plutil -extract "$key" raw Info.plist)" "$xpc/Contents/Info.plist"
+done
+if [[ "$MODE" == translation ]]; then
+    FLAGS+=(-DTRANSLATION_TESTS)
+    plutil -replace CFBundleIdentifier -string local.downecho.TranslationTests "$bundle/Contents/Info.plist"
+    plutil -replace CFBundleIdentifier -string local.downecho.TranslationTests.Translation "$xpc/Contents/Info.plist"
+fi
+ditto "$LLAMA/llama.framework" "$bundle/Contents/Frameworks/llama.framework"
+compileSwift -O -F "$LLAMA" -framework llama -Xlinker -rpath -Xlinker @executable_path/../../../../Frameworks \
+    Sources/TranslationProtocol.swift Sources/TranslationService/*.swift -o "$xpc/Contents/MacOS/Translation"
+codesign --force --timestamp=none --sign "$identity" "$bundle/Contents/Frameworks/llama.framework"
+codesign --force --timestamp=none --sign "$identity" --entitlements Resources/Translation.entitlements "$xpc"
+if [[ "$MODE" == translation ]]; then
+    compileSwift Sources/{Problem,Localization,Models,TranslationProtocol,TranslationModels}.swift Tests/XPC/Client.swift -o "$bundle/Contents/MacOS/DownEcho"
+    codesign --force --timestamp=none --sign "$identity" "$bundle"
+    "$bundle/Contents/MacOS/DownEcho" "${@:3}"
+    exit 0
+fi
 compileSwift -O -whole-module-optimization -F "$FW" -framework CTranscribe \
     -Xlinker -rpath -Xlinker @executable_path/../Frameworks Sources/*.swift -o "$bundle/Contents/MacOS/DownEcho"
 compileSwift Icon.swift -o "$temp/icon"
 "$temp/icon" "$temp/DownEcho.iconset"
 iconutil -c icns "$temp/DownEcho.iconset" -o "$resources/DownEcho.icns"
-cp Info.plist "$bundle/Contents/"
 for locale in ja en; do
     mkdir -p "$resources/$locale.lproj"
     cp "Resources/$locale.lproj/"{Localizable,InfoPlist}.strings "$resources/$locale.lproj/"
 done
 mkdir -p "$resources/Licenses"
 for name in LICENSE-Apache-2 LICENSE-ggml LICENSE-nemotron LICENSE-silero \
-            LICENSE-transcribe Models NOTICE-nemotron NOTICE-silero; do
+            LICENSE-transcribe LICENSE-llama Models NOTICE-nemotron NOTICE-silero; do
     cp "Resources/Licenses/$name.txt" "$resources/Licenses/"
 done
 cp LICENSE NOTICE "$resources/"
@@ -127,7 +154,6 @@ else
 fi
 # A consistent identity can preserve macOS permission grants across updates.
 # The default is ad hoc. No timestamp service or notarization is used.
-identity="${DOWNECHO_SIGN_IDENTITY:--}"
 codesign --force --timestamp=none --sign "$identity" "$bundle/Contents/Frameworks/CTranscribe.framework"
 codesign --force --timestamp=none --sign "$identity" "$bundle"
 codesign --verify --deep --strict "$bundle"

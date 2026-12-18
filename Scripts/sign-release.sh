@@ -40,5 +40,7 @@ identity=$(security find-identity -v -p codesigning "$keychain" |
 app=".build/DownEcho.app"
 sign=(codesign --force --keychain "$keychain" --sign "$identity" --options runtime --timestamp)
 "${sign[@]}" "$app/Contents/Frameworks/CTranscribe.framework"
+"${sign[@]}" "$app/Contents/Frameworks/llama.framework"
+"${sign[@]}" --entitlements Resources/Translation.entitlements "$app/Contents/XPCServices/Translation.xpc"
 "${sign[@]}" --entitlements Resources/DownEcho.entitlements "$app"
 codesign --verify --deep --strict "$app"
