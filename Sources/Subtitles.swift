@@ -49,8 +49,13 @@ struct Subtitles {
     }
 
     private static func seconds(_ token: String) -> Double? {
-        let fields = token.replacingOccurrences(of: ",", with: ".").split(separator: ":")
-        guard fields.count == 3, let h = Int(fields[0]), h >= 0,
+        let fields = token.replacingOccurrences(of: ",", with: ".").split(separator: ":", omittingEmptySubsequences: false)
+        func digits(_ field: Substring) -> Bool {
+            !field.isEmpty && field.utf8.allSatisfy { (48...57).contains($0) }
+        }
+        guard fields.count == 3, digits(fields[0]), digits(fields[1]),
+              fields[2].split(separator: ".", omittingEmptySubsequences: false).allSatisfy(digits),
+              let h = Int(fields[0]),
               let m = Int(fields[1]), (0..<60).contains(m),
               let s = Double(fields[2]), s.isFinite, s >= 0, s < 60 else { return nil }
         return Double(h) * 3600 + Double(m) * 60 + s

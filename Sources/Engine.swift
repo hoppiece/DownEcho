@@ -213,7 +213,7 @@ final class Decoder {
         var params = transcribe_model_load_params()
         transcribe_model_load_params_init(&params)
         params.backend = TRANSCRIBE_BACKEND_AUTO
-        let path = directory.appendingPathComponent("cohere-transcribe-2.0-Q8_0.gguf").path
+        let path = directory.appendingPathComponent(ModelFile.asr).path
         var settings = transcribe_session_params()
         transcribe_session_params_init(&settings)
         settings.n_ctx = contextLimit  // default maximum in production, lower for regression tests
@@ -347,7 +347,7 @@ final class Silero {
         var params = transcribe_model_load_params()
         transcribe_model_load_params_init(&params)
         params.backend = TRANSCRIBE_BACKEND_CPU
-        let path = directory.appendingPathComponent("silero-vad-v6.2-F32.gguf").path
+        let path = directory.appendingPathComponent(ModelFile.vad).path
         try check(transcribe_model_load_file(path, &params, &model), L("Silero VAD を読み込めません"))
         var settings = transcribe_vad_session_params()
         transcribe_vad_session_params_init(&settings)

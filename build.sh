@@ -1,12 +1,12 @@
 #!/bin/bash
-# Usage: ./build.sh [app|unit|test] [build-directory] [app-path or test flags]
+# Usage: ./build.sh [app|distribution|unit|test] [build-directory] [app-path or test flags]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 MODE="${1:-app}"
 WORK="${2:-$ROOT/.build}"
 case "$MODE" in
-    app|unit|test) ;;
-    *) echo "Usage: ./build.sh [app|unit|test] [build-directory] [app-path or test flags]" >&2; exit 2 ;;
+    app|distribution|unit|test) ;;
+    *) echo "Usage: ./build.sh [app|distribution|unit|test] [build-directory] [app-path or test flags]" >&2; exit 2 ;;
 esac
 if [[ "$(uname -sm)" != "Darwin arm64" ]]; then
     echo "An Apple silicon Mac running macOS 15 or later is required." >&2
@@ -15,7 +15,7 @@ fi
 mkdir -p "$WORK/cache" "$WORK/models"
 WORK="$(cd "$WORK" && pwd)"
 APP="${3:-$WORK/DownEcho.app}"
-if [[ "$MODE" == app ]]; then
+if [[ "$MODE" == app || "$MODE" == distribution ]]; then
     [[ "$APP" == /* ]] || APP="$PWD/$APP"
     [[ "$APP" == */DownEcho.app ]] || { echo "Expected a path ending in DownEcho.app" >&2; exit 2; }
 fi
@@ -46,12 +46,12 @@ fetch() {
 
 models=()
 runtime=""
-while read -r kind name sha url; do
+while read -r kind name sha url bytes; do
     case "$kind" in
         \#*|"") continue ;;
         runtime) runtime="$WORK/$name"; fetch "$runtime" "$sha" "$url" ;;
         model)
-            if [[ "$MODE" != unit ]]; then
+            if [[ "$MODE" == app || "$MODE" == test ]]; then
                 fetch "$WORK/models/$name" "$sha" "$url"
                 models+=("$name")
             fi ;;
@@ -82,12 +82,12 @@ compileSwift() {
     xcrun swiftc "${FLAGS[@]}" "$@"
 }
 plutil -lint Info.plist Resources/{ja,en}.lproj/{Localizable,InfoPlist}.strings
-if [[ "$MODE" != app ]]; then
+if [[ "$MODE" == unit || "$MODE" == test ]]; then
     compileSwift -F "$FW" -typecheck Sources/*.swift
     optimization="-Onone"
     if [[ "$MODE" == test ]]; then optimization="-O"; fi
     compileSwift "$optimization" -F "$FW" -framework CTranscribe -Xlinker -rpath -Xlinker "$FW" \
-        Sources/{Localization,Capture,Engine,Speakers,Pipeline,TranscriptLayout,Recording,Subtitles,Dictation}.swift Tests/*.swift -o "$temp/tests"
+        Sources/{Localization,Models,Capture,Engine,Speakers,Pipeline,TranscriptLayout,Recording,Subtitles,Dictation}.swift Tests/*.swift -o "$temp/tests"
     if [[ "$MODE" == unit ]]; then
         "$temp/tests" --unit
     else
@@ -118,9 +118,13 @@ for name in LICENSE-Apache-2 LICENSE-ggml LICENSE-nemotron LICENSE-silero \
 done
 cp LICENSE NOTICE "$resources/"
 ditto "$FW/CTranscribe.framework" "$bundle/Contents/Frameworks/CTranscribe.framework"
-for name in "${models[@]}"; do
-    cp -c "$WORK/models/$name" "$resources/Models/" || cp "$WORK/models/$name" "$resources/Models/"
-done
+if [[ "$MODE" == distribution ]]; then
+    grep '^model ' Dependencies.lock > "$resources/Models.lock"
+else
+    for name in "${models[@]}"; do
+        cp -c "$WORK/models/$name" "$resources/Models/" || cp "$WORK/models/$name" "$resources/Models/"
+    done
+fi
 # A consistent identity can preserve macOS permission grants across updates.
 # The default is ad hoc. No timestamp service or notarization is used.
 identity="${DOWNECHO_SIGN_IDENTITY:--}"

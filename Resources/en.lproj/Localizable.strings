@@ -304,3 +304,11 @@
 "許可を再確認" = "Check Again";
 "次の発話から反映" = "Applies to the next utterance";
 "入力を切り替えられません。前の入力を継続します。%@" = "Could not switch inputs. The previous input is still active. %@";
+"モデルの一覧を読み込めません。DownEcho を再インストールしてください。" = "Cannot read the model list. Reinstall DownEcho.";
+"モデルの検証に失敗しました。もう一度ダウンロードしてください。" = "Model verification failed. Download the model again.";
+"モデルを確認中…" = "Checking models…";
+"音声認識モデル" = "Speech models";
+"Hugging Face から %@ をダウンロードします。以後はオフラインで文字起こしできます。" = "Download %@ from Hugging Face. Transcription works offline after setup.";
+"再試行" = "Try Again";
+"ダウンロード" = "Download";
+"ダウンロードできませんでした。%@" = "Download failed. %@";

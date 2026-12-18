@@ -1,5 +1,5 @@
-# kind  filename  sha256  source
+# kind  filename  sha256  source  bytes (models only)
 runtime xc.zip f28118bb9223a5165319fff039af5ba0c8d645b55840ea9644c7d9ca88363ccd https://github.com/handy-computer/transcribe.cpp/releases/download/v0.6.0/TranscribeCpp.xcframework.zip
-model Nemotron-3-Diarization-BF16.gguf 652f1355abeaca953a126f4241828f60ca45d07c6b4648228e571faffc358c6d https://huggingface.co/handy-computer/Nemotron-3-Diarization-gguf/resolve/dfb4385f5adcd8a108821404b787dbf3835b4590/Nemotron-3-Diarization-BF16.gguf
-model cohere-transcribe-2.0-Q8_0.gguf 5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-Q8_0.gguf
-model silero-vad-v6.2-F32.gguf 0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6 https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf
+model Nemotron-3-Diarization-BF16.gguf 652f1355abeaca953a126f4241828f60ca45d07c6b4648228e571faffc358c6d https://huggingface.co/handy-computer/Nemotron-3-Diarization-gguf/resolve/dfb4385f5adcd8a108821404b787dbf3835b4590/Nemotron-3-Diarization-BF16.gguf 198937312
+model cohere-transcribe-2.0-Q8_0.gguf 5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209/cohere-transcribe-2.0-Q8_0.gguf 2352361856
+model silero-vad-v6.2-F32.gguf 0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6 https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf 1241056

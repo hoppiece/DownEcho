@@ -175,7 +175,9 @@ final class Studio: ObservableObject {
     @Published var showReset = false
     @Published var noSystemSignal = false
     @Published private(set) var changes = TranscriptChanges()
-    private let directory = Bundle.main.resourceURL!.appendingPathComponent("Models")
+    let models = ModelStore(resources: Bundle.main.resourceURL!, support: .applicationSupportDirectory)
+    @Published var modelsReady = false
+    private var directory: URL { models.directory }
     private let inputs = Inputs()
     private let loader = DispatchQueue(label: "local.downecho.load", qos: .userInitiated)
     private var decoder: Decoder?
@@ -284,7 +286,7 @@ final class Studio: ObservableObject {
         pipeline?.updateRecognition(RecognitionOptions(clean: clean, diarize: diarize, language: language))
     }
 
-    var canToggle: Bool { phase == .idle || phase == .live || phase == .reading }
+    var canToggle: Bool { modelsReady && (phase == .idle || phase == .live || phase == .reading) }
     var canReset: Bool { !busy && (!lines.isEmpty || statistics.elapsed > 0 || !recentDictation.isEmpty) }
 
     private func indexLines() {
@@ -383,7 +385,7 @@ final class Studio: ObservableObject {
     }
 
     private var canStart: Bool {
-        !showReset && NSApp.modalWindow == nil && !NSApp.windows.contains { $0.attachedSheet != nil }
+        modelsReady && !showReset && NSApp.modalWindow == nil && !NSApp.windows.contains { $0.attachedSheet != nil }
     }
 
     func toggle() {

@@ -186,6 +186,15 @@ struct MainView: View {
     }
 
     var body: some View {
+        if studio.modelsReady {
+            document
+        } else {
+            ModelSetup(studio: studio)
+                .onAppear { registerWindow { [openWindow] in openWindow(id: "main") } }
+        }
+    }
+
+    private var document: some View {
         NavigationSplitView {
             Sidebar(studio: studio)
         } detail: {
@@ -331,7 +340,7 @@ private struct DocumentCommands: Commands {
             }
                 .keyboardShortcut("n").disabled(!studio.canReset)
             Button(L("音声と字幕を開く…")) { studio.openFile() }
-                .keyboardShortcut("o").disabled(studio.busy)
+                .keyboardShortcut("o").disabled(!studio.modelsReady || studio.busy)
             Button(studio.singleClip ? L("この音声の字幕を保存…") : L("テキストを保存…")) { studio.saveDocument() }
                 .keyboardShortcut("s").disabled(!studio.hasContent)
             if studio.singleClip {
@@ -345,7 +354,7 @@ private struct DocumentCommands: Commands {
         }
         CommandMenu(L("音声")) {
             Button(studio.phase == .live ? L("文字起こしを停止") : L("文字起こしを開始")) { studio.toggle() }
-                .disabled(studio.busy && studio.phase != .live)
+                .disabled(!studio.modelsReady || (studio.busy && studio.phase != .live))
             if !studio.recentDictation.isEmpty {
                 Button(L("直前の音声入力をコピー")) { studio.copy(studio.recentDictation) }
                 Button(L("直前の音声入力を消去")) { studio.forgetDictation() }

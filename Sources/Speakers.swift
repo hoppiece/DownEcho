@@ -93,7 +93,7 @@ final class Nemotron {
         var params = transcribe_model_load_params()
         transcribe_model_load_params_init(&params)
         params.backend = TRANSCRIBE_BACKEND_AUTO
-        let path = directory.appendingPathComponent("Nemotron-3-Diarization-BF16.gguf").path
+        let path = directory.appendingPathComponent(ModelFile.speakers).path
         try check(transcribe_model_load_file(path, &params, &model), L("Nemotron 3 を読み込めません"))
     }
     deinit {
