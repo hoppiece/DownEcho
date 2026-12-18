@@ -4,7 +4,7 @@
 
 Apple Silicon 搭載の Mac で、マイク入力・Mac の再生音・音声ファイルをローカルで話者分離し文字起こしする macOS アプリです。
 
-**Cohere Transcribe 2**（2B `Q8_0`）、**NVIDIA Nemotron 3 Diarization**（`BF16`）、**Silero VAD v6.2**（`F32`）を `transcribe.cpp`（`ggml`）経由で単一のネイティブアプリに統合しています。クラウド API・Python 環境・仮想オーディオドライバは不要です。モデルの重みはビルド時にアプリ内へ同梱され、実行時の通信コードを持たないため、音声や認識結果が外部へ送信されることはありません。
+**Cohere Transcribe 2**（2B `Q8_0`）、**NVIDIA Nemotron 3 Diarization**（`BF16`）、**Silero VAD v6.2**（`F32`）を `transcribe.cpp`（`ggml`）経由で単一のネイティブアプリに統合しています。クラウド API・仮想オーディオドライバは不要です。モデルの重みはビルド時にアプリ内へ同梱され、実行時の通信コードを持たないため、音声や認識結果が外部へ送信されることはありません。
 
 ![架空の会話を使った動作例。途中結果が話者ごとに確定し、録音を聞き返すと該当箇所が青くなります。](docs/images/demo-ja.gif)
 
