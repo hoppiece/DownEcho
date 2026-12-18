@@ -52,12 +52,13 @@ final class Studio: ObservableObject {
             changes.record(from: nil)
         }
     }
-    @Published var source: Source = .meeting
+    @Published private(set) var input = InputSelection(
+        microphone: UserDefaults.standard.string(forKey: "microphoneUID") ?? "")
+    var source: Source { input.source }
+    var microphone: String { input.microphone }
+    var outputs: [Track] { input.outputs }
     @Published var statusVisibility = StatusVisibility.preference {
         didSet { UserDefaults.standard.set(statusVisibility.rawValue, forKey: "statusVisibility") }
-    }
-    @Published var microphone = UserDefaults.standard.string(forKey: "microphoneUID") ?? "" {
-        didSet { UserDefaults.standard.set(microphone, forKey: "microphoneUID") }
     }
     @Published private(set) var microphones = [Microphone]()
     private var deviceMonitor: MicrophoneMonitor?
@@ -84,11 +85,8 @@ final class Studio: ObservableObject {
     }
     @Published private(set) var access = AXIsProcessTrusted()
     @Published private(set) var commandReady = false
-    @Published var diarize = UserDefaults.standard.object(forKey: "diarize") as? Bool ?? true {
-        didSet {
-            UserDefaults.standard.set(diarize, forKey: "diarize")
-            updateRecognition()
-        }
+    @Published var diarize = true {
+        didSet { updateRecognition() }
     }
     @Published var absolute = false
     @Published var keepAudio = false
@@ -121,9 +119,8 @@ final class Studio: ObservableObject {
     }
     private(set) var book = SpeakerBook()
     let statistics = SessionStatistics()
-    @Published var outputs: [Track] = [.system]
     @Published var applications = [PlaybackApp]()
-    var tracks: [Track] { wantsInsertion || source == .mic ? [.mic] : outputs + (source == .meeting ? [.mic] : []) }
+    var tracks: [Track] { wantsInsertion ? [.mic] : input.tracks }
     var outputName: String {
         if outputs.isEmpty { return L("再生元を選択") }
         if outputs == [.system] { return L("すべてのアプリ") }
@@ -136,7 +133,7 @@ final class Studio: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { try PlaybackApp.discover() }
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.discovery == ticket, !self.busy else { return }
+                guard let self, self.discovery == ticket, self.canChangeInput else { return }
                 switch result {
                 case let .success(apps): self.applications = apps
                 case let .failure(error): self.error = L("再生元を取得できません。%@", error.localizedDescription)
@@ -215,6 +212,70 @@ final class Studio: ObservableObject {
     private var wasFile = false
 
     var busy: Bool { phase != .idle }
+    @Published private(set) var requestingMicrophone = false
+    private var playbackBegan = 0.0
+    var canChangeInput: Bool {
+        phase == .idle || (phase == .live && !wantsInsertion && !requestingMicrophone)
+    }
+
+    func changeInput(_ edit: (inout InputSelection) -> Void) {
+        guard canChangeInput else { return }
+        var next = input
+        edit(&next)
+        guard next.valid, next != input else { return }
+        if phase == .live && next.tracks.contains(.mic) && !tracks.contains(.mic) &&
+            AVCaptureDevice.authorizationStatus(for: .audio) != .authorized {
+            let ticket = marker, selection = next
+            requestingMicrophone = true
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
+                DispatchQueue.main.async {
+                    guard let self, self.marker == ticket, self.phase == .live else { return }
+                    self.requestingMicrophone = false
+                    if granted { self.applyInput(selection) }
+                    else { self.error = L("システム設定の「プライバシーとセキュリティ」→「マイク」で DownEcho を許可してください。") }
+                }
+            }
+        } else { applyInput(next) }
+    }
+
+    private func applyInput(_ next: InputSelection) {
+        if phase == .live {
+            guard let pipeline else { return }
+            do { try connect(next.tracks, microphone: next.microphone, run: pipeline, initial: false) }
+            catch {
+                self.error = L("入力を切り替えられません。前の入力を継続します。%@", error.localizedDescription)
+                return
+            }
+            if tracks.filter(\.isPlayback) != next.tracks.filter(\.isPlayback) {
+                noSystemSignal = false
+                receivedSignal = false
+                playbackBegan = ProcessInfo.processInfo.systemUptime
+            }
+            for track in tracks where !next.tracks.contains(track) {
+                levels.speaking.remove(track)
+                levels.meters[track] = nil
+            }
+        }
+        if next.microphone != input.microphone {
+            UserDefaults.standard.set(next.microphone, forKey: "microphoneUID")
+        }
+        input = next
+    }
+
+    private func connect(_ tracks: [Track], microphone: String, run: Pipeline, initial: Bool) throws {
+        try inputs.replace(tracks, microphone: microphone, sink: { [weak run] track, buffer, time in
+            run?.receive(track, buffer: buffer, uptime: time)
+        }, interrupted: { [weak self] in
+            guard let self, self.phase == .live else { return }
+            self.error = L("入力デバイスが変更されたため停止しました。もう一度開始してください。")
+            self.hud.show(L("入力デバイスの変更で文字起こしを停止しました"), temporary: true)
+            self.stop()
+        }, prepare: { removed, added in
+            if initial { return {} }
+            return try run.prepareSwitch(removing: removed, adding: added)
+        })
+    }
+
     var canAdjustRecognition: Bool { phase == .idle || phase == .live || phase == .reading }
     var canAdjustSpeakers: Bool { phase == .idle || phase == .live }
 
@@ -594,14 +655,8 @@ final class Studio: ObservableObject {
             }
             run.startClock()
             do {
-                try inputs.start(tracks, microphone: microphone, sink: { [weak run] track, buffer, time in
-                    run?.receive(track, buffer: buffer, uptime: time)
-                }, interrupted: { [weak self] in
-                    guard let self, self.phase == .live else { return }
-                    self.error = L("入力デバイスが変更されたため停止しました。もう一度開始してください。")
-                    self.hud.show(L("入力デバイスの変更で文字起こしを停止しました"), temporary: true)
-                    self.stop()
-                })
+                try connect(tracks, microphone: microphone, run: run, initial: true)
+                playbackBegan = began
             } catch {
                 failedToStart(error.localizedDescription)
                 return
@@ -626,7 +681,7 @@ final class Studio: ObservableObject {
         let duration = now - began
         let seconds = offset + duration
         if !wantsInsertion && (Int(seconds) != Int(statistics.elapsed) || requestedStop) { statistics.elapsed = seconds }
-        let missing = duration > 9 && !receivedSignal && tracks.contains(where: \.isPlayback)
+        let missing = now - playbackBegan > 9 && !receivedSignal && tracks.contains(where: \.isPlayback)
         if noSystemSignal != missing { noSystemSignal = missing }
     }
 
@@ -658,6 +713,7 @@ final class Studio: ObservableObject {
             return
         }
         guard phase == .live || phase == .reading else { return }
+        requestingMicrophone = false
         requestedStop = true
         if phase == .live { tick() }
         phase = .finishing
@@ -673,7 +729,7 @@ final class Studio: ObservableObject {
     private func handle(_ event: Event) {
         switch event {
         case let .level(track, volume, voice):
-            guard phase == .live else { return }
+            guard phase == .live, tracks.contains(track) else { return }
             levels.update(track, volume: volume, voice: voice)
             if track.isPlayback && volume > 0.01 {
                 receivedSignal = true

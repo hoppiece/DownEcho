@@ -205,46 +205,140 @@ final class Resampler {
 
 typealias AudioSink = (Track, AVAudioPCMBuffer, Double) -> Void
 
+struct InputSelection: Equatable {
+    var source: Source = .meeting
+    var microphone = ""
+    var outputs: [Track] = [.system]
+
+    var tracks: [Track] {
+        source == .mic ? [.mic] : outputs + (source == .meeting ? [.mic] : [])
+    }
+
+    var valid: Bool {
+        !outputs.isEmpty && outputs.allSatisfy(\.isPlayback) &&
+        (outputs == [.system] || !outputs.contains(.system)) && Set(outputs).count == outputs.count
+    }
+}
+
+// Device lifetimes belong to the main thread. Only the callback gate is
+// shared with Core Audio. A retired device can still deliver a late buffer,
+// even if the same source was selected again a moment later.
 final class Inputs {
+    typealias Open = (Track, String, @escaping AudioSink, @escaping () -> Void) throws -> () -> Void
+    typealias Prepare = (Set<Track>, Set<Track>) throws -> () -> Void
+
+    private final class Gate {
+        private let lock = NSLock()
+        private var active = [Track: UUID]()
+
+        func deliver(_ track: Track, _ id: UUID, _ send: () -> Void) {
+            lock.withLock { if active[track] == id { send() } }
+        }
+
+        func swap(_ ids: [Track: UUID], commit: () -> Void) {
+            // Only enqueue the boundary here. Device I/O, model loading and
+            // draining the previous buffers must happen outside this lock.
+            lock.withLock {
+                commit()
+                active = ids
+            }
+        }
+    }
+
+    private struct Endpoint {
+        let id: UUID
+        let uid: String
+        let close: () -> Void
+    }
+    private let gate = Gate()
+    private var devices = [Track: Endpoint]()
+    private let open: Open
+
+    init(open: @escaping Open = CaptureDevice.open) { self.open = open }
+
+    func replace(_ tracks: [Track], microphone: String, sink: @escaping AudioSink,
+                 interrupted: @escaping () -> Void, prepare: Prepare) throws {
+        var next = [Track: Endpoint]()
+        var added = Set<Track>()
+        do {
+            for track in tracks {
+                let uid = track == .mic ? microphone : ""
+                if let device = devices[track], device.uid == uid {
+                    next[track] = device
+                    continue
+                }
+                let id = UUID()
+                let close = try open(track, uid, { [gate] input, buffer, time in
+                    gate.deliver(input, id) { sink(input, buffer, time) }
+                }, { [weak self] in
+                    guard self?.devices[track]?.id == id else { return }
+                    interrupted()
+                })
+                next[track] = Endpoint(id: id, uid: uid, close: close)
+                added.insert(track)
+            }
+            let removed = Set(devices.keys.filter { devices[$0]?.id != next[$0]?.id })
+            let commit = try prepare(removed, added)
+            let old = devices
+            devices = next
+            gate.swap(next.mapValues(\.id), commit: commit)
+            for track in removed { old[track]?.close() }
+        } catch {
+            for track in added { next[track]?.close() }
+            throw error
+        }
+    }
+
+    func stop() {
+        gate.swap([:]) {}
+        let old = devices
+        devices.removeAll()
+        for device in old.values { device.close() }
+    }
+
+    deinit { stop() }
+}
+
+private final class CaptureDevice {
     private var engine: AVAudioEngine?
-    private var taps: [SystemTap] = []
+    private var tap: SystemTap?
     private var observer: NSObjectProtocol?
 
-    func start(_ tracks: [Track], microphone: String = "", sink: @escaping AudioSink, interrupted: @escaping () -> Void) throws {
-        do {
-            let deviceID = tracks.contains(.mic) && !microphone.isEmpty
-                ? try Microphone.resolve(microphone, in: Microphone.discover()) : nil
-            let playback = tracks.filter(\.isPlayback)
-            let apps = try playback.contains(where: { $0 != .system }) ? PlaybackApp.discover() : []
-            for track in playback {
-                let ids = try PlaybackApp.ids(for: track, in: apps)
-                let device = SystemTap()
-                taps.append(device)
-                try device.start(track: track, ids: ids, sink: sink)
+    static func open(_ track: Track, _ microphone: String, _ sink: @escaping AudioSink,
+                     _ interrupted: @escaping () -> Void) throws -> () -> Void {
+        let device = CaptureDevice()
+        try device.start(track, microphone, sink, interrupted)
+        return { device.stop() }
+    }
+
+    private func start(_ track: Track, _ microphone: String, _ sink: @escaping AudioSink,
+                       _ interrupted: @escaping () -> Void) throws {
+        if track.isPlayback {
+            let apps = try track == .system ? [] : PlaybackApp.discover()
+            let ids = try PlaybackApp.ids(for: track, in: apps)
+            let device = SystemTap()
+            tap = device
+            try device.start(track: track, ids: ids, sink: sink)
+        } else {
+            let deviceID = try microphone.isEmpty ? nil : Microphone.resolve(microphone, in: Microphone.discover())
+            let engine = AVAudioEngine()
+            let node = engine.inputNode
+            if let deviceID { try Microphone.select(deviceID, on: node) }
+            let format = node.outputFormat(forBus: 0)
+            guard format.channelCount > 0, format.sampleRate > 0 else {
+                throw Problem(L("使用できるマイクがありません。サウンド設定で入力デバイスを確認してください。"))
             }
-            if tracks.contains(.mic) {
-                let engine = AVAudioEngine()
-                let node = engine.inputNode
-                if let deviceID { try Microphone.select(deviceID, on: node) }
-                let format = node.outputFormat(forBus: 0)
-                guard format.channelCount > 0, format.sampleRate > 0 else {
-                    throw Problem(L("使用できるマイクがありません。サウンド設定で入力デバイスを確認してください。"))
+            node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+                if let copy = ownedBuffer(buffer.audioBufferList, format: buffer.format) {
+                    sink(.mic, copy, ProcessInfo.processInfo.systemUptime)
                 }
-                node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-                    if let copy = ownedBuffer(buffer.audioBufferList, format: buffer.format) {
-                        sink(.mic, copy, ProcessInfo.processInfo.systemUptime)
-                    }
-                }
-                self.engine = engine
-                engine.prepare()
-                try engine.start()
-                observer = NotificationCenter.default.addObserver(
-                    forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
-                ) { _ in interrupted() }
             }
-        } catch {
-            stop()
-            throw error
+            self.engine = engine
+            engine.prepare()
+            try engine.start()
+            observer = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+            ) { _ in interrupted() }
         }
     }
 
@@ -254,8 +348,8 @@ final class Inputs {
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil
-        for tap in taps { tap.stop() }
-        taps.removeAll()
+        tap?.stop()
+        tap = nil
     }
 
     deinit { stop() }

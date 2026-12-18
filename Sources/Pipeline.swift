@@ -284,9 +284,38 @@ final class Pipeline {
         }
         for track in tracks {
             converters[track] = Resampler()
-            segments[track] = try Segmenter(directory: directory, track: track, previews: track != .file,
-                                             joinShort: language == .auto && track != .mic) {
-                [weak self] phrase in self?.recognize(phrase)
+            segments[track] = try makeSegmenter(track)
+        }
+    }
+
+    private func makeSegmenter(_ track: Track) throws -> Segmenter {
+        try Segmenter(directory: directory, track: track, previews: track != .file,
+                      joinShort: policy.current.language == .auto && track != .mic) {
+            [weak self] phrase in self?.recognize(phrase)
+        }
+    }
+
+    // Stage the fallible work before touching any live source. Inputs queues
+    // the returned commit between the last old and the first new callback.
+    // The WAV, clock, retained tracks and speaker sessions stay in place.
+    func prepareSwitch(removing: Set<Track>, adding: Set<Track>) throws -> () -> Void {
+        let staged = try adding.map { ($0, try makeSegmenter($0)) }
+        return { [self] in
+            signal.async { [self] in
+                guard !closed else { return }
+                for track in removing {
+                    finishTrack(track)
+                    segments[track] = nil
+                    converters[track] = nil
+                    lastMeter[track] = nil
+                    lastBuffer[track] = nil
+                    lastEnd[track] = nil
+                    notify(.level(track, 0, false))
+                }
+                for (track, segmenter) in staged {
+                    converters[track] = Resampler()
+                    segments[track] = segmenter
+                }
             }
         }
     }
@@ -431,7 +460,7 @@ final class Pipeline {
 
     func receive(_ track: Track, buffer: AVAudioPCMBuffer, uptime: Double) {
         signal.async { [self] in
-            guard !closed else { return }
+            guard !closed, segments[track] != nil else { return }
             let duration = Double(buffer.frameLength) / buffer.format.sampleRate
             let position = max(0, uptime - zero - duration)
             lastBuffer[track] = uptime

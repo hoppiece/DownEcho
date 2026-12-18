@@ -6,6 +6,13 @@ struct ApplicationPicker: View {
     @Environment(\.dismiss) private var dismiss
     @State private var filter = ""
 
+    @State private var choices: [Track]
+
+    init(studio: Studio) {
+        self.studio = studio
+        _choices = State(initialValue: studio.outputs)
+    }
+
     private var results: [PlaybackApp] {
         studio.applications.filter { filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter) }
     }
@@ -20,21 +27,21 @@ struct ApplicationPicker: View {
             }
             TextField(L("アプリを検索"), text: $filter)
             Toggle(L("すべてのアプリ"), isOn: Binding(
-                get: { studio.outputs == [.system] },
-                set: { studio.outputs = $0 ? [.system] : [] }
+                get: { choices == [.system] },
+                set: { choices = $0 ? [.system] : [] }
             )).toggleStyle(.checkbox)
             Divider()
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 9) {
-                    ForEach(studio.outputs.filter { track in
+                    ForEach(choices.filter { track in
                         track != .system && !studio.applications.contains { $0.track == track }
                     }, id: \.self) { track in
-                        Button(L("%@（未検出）を外す", track.rawValue)) { studio.outputs.removeAll { $0 == track } }
+                        Button(L("%@（未検出）を外す", track.rawValue)) { choices.removeAll { $0 == track } }
                     }
                     ForEach(results) { app in
-                        Toggle(isOn: Binding(get: { studio.outputs.contains(app.track) }, set: { flag in
-                            studio.outputs.removeAll { $0 == .system || $0 == app.track }
-                            if flag { studio.outputs.append(app.track) }
+                        Toggle(isOn: Binding(get: { choices.contains(app.track) }, set: { flag in
+                            choices.removeAll { $0 == .system || $0 == app.track }
+                            if flag { choices.append(app.track) }
                         })) {
                             HStack {
                                 Text(app.name).lineLimit(1)
@@ -53,11 +60,14 @@ struct ApplicationPicker: View {
                 }.padding(3)
             }.frame(height: 230)
             HStack {
-                if studio.outputs != [.system] {
-                    Text(L("%@ 個を選択", String(studio.outputs.count))).font(.callout).foregroundStyle(.secondary)
+                if choices != [.system] {
+                    Text(L("%@ 個を選択", String(choices.count))).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(L("完了")) { dismiss() }.disabled(studio.outputs.isEmpty).keyboardShortcut(.defaultAction)
+                Button(L("完了")) {
+                    studio.changeInput { $0.outputs = choices }
+                    dismiss()
+                }.disabled(choices.isEmpty || !studio.canChangeInput).keyboardShortcut(.defaultAction)
             }
         }.padding(16).frame(width: 324)
     }
@@ -69,7 +79,7 @@ struct Sidebar: View {
 
     private var source: Binding<Source?> {
         Binding(get: { studio.wantsInsertion ? .mic : studio.source },
-                set: { if let value = $0, !studio.busy { studio.source = value } })
+                set: { if let value = $0 { studio.changeInput { $0.source = value } } })
     }
 
     var body: some View {
@@ -82,7 +92,10 @@ struct Sidebar: View {
                     if studio.source != .playback || studio.wantsInsertion {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(L("入力デバイス")).font(.callout).foregroundStyle(.secondary)
-                            Picker(L("入力デバイス"), selection: $studio.microphone) {
+                            Picker(L("入力デバイス"), selection: Binding(
+                                get: { studio.microphone },
+                                set: { uid in studio.changeInput { $0.microphone = uid } }
+                            )) {
                                 Text(L("システムのデフォルト")).tag("")
                                 if !studio.microphone.isEmpty && !studio.microphones.contains(where: { $0.id == studio.microphone }) {
                                     Text(L("未接続のマイク")).tag(studio.microphone)
@@ -118,7 +131,7 @@ struct Sidebar: View {
                         }.padding(.vertical, 6).selectionDisabled()
                     }
                 }
-                .disabled(studio.busy)
+                .disabled(!studio.canChangeInput)
                 Section(L("文字起こし")) {
                     VStack(spacing: 12) {
                         Picker(L("音声言語"), selection: $studio.language) {
@@ -161,7 +174,7 @@ struct Sidebar: View {
                 }
             }
             .listStyle(.sidebar)
-            .onChange(of: studio.busy) { _, busy in if busy { pickApps = false } }
+            .onChange(of: studio.phase) { _, _ in pickApps = false }
             HStack {
                 SettingsLink {
                     Label(L("設定"), systemImage: "gearshape")

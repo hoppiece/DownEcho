@@ -303,3 +303,4 @@
 "このバージョンへの許可をまだ確認できません。" = "macOS has not granted access to this version yet.";
 "許可を再確認" = "Check Again";
 "次の発話から反映" = "Applies to the next utterance";
+"入力を切り替えられません。前の入力を継続します。%@" = "Could not switch inputs. The previous input is still active. %@";

@@ -63,6 +63,7 @@ struct Tests {
         if CommandLine.arguments.contains("--unit") { try checkLocalization() }
         try checkTranscriptLayout()
         try checkLiveSettings()
+        try checkInputSwitch()
         let pause = Segmenter.Endpoint.pauseFrames
         try require(pause(.mic, false, 75, 10) == 19 && pause(.system, false, 75, 10) == 24 &&
                     pause(.file, true, 140, 16) == 38 && pause(.file, true, 140, 15) == 24 &&
@@ -755,6 +756,7 @@ struct Tests {
                 return
             }
             try checkLiveReconfiguration(root: root, engine: engine, ja: samples, en: voiceB)
+            try checkSwitchRecording(root: root, engine: engine, ja: samples, en: voiceB)
             let run = try Pipeline(directory: root, decoder: engine, clean: true, tracks: [.file], diarize: true, callback: observe)
             run.read(speech)
             try wait()
