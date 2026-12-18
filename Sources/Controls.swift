@@ -246,6 +246,10 @@ private struct AccessibilityAccess: View {
 struct Preferences: View {
     @ObservedObject var studio: Studio
     @State private var models = false
+    private var supportsEcho: Bool {
+        studio.phase != .reading && MicrophoneOptions.supportsEcho(Set(studio.tracks))
+    }
+
     var body: some View {
         Form {
             Picker(L("アプリの言語"), selection: $studio.interfaceLanguage) {
@@ -270,11 +274,15 @@ struct Preferences: View {
                 }
             } header: { Text(L("音声入力")) }
             Section(L("マイク")) {
-                Toggle(L("スピーカー音の回り込みを抑える"), isOn: $studio.micOptions.echo)
+                Toggle(isOn: $studio.micOptions.echo) {
+                    Text(L("スピーカー音の回り込みを抑える"))
+                    if !supportsEcho { Text(L("マイクと再生元 1 つを選ぶと有効になります。")) }
+                }
+                    .disabled(!supportsEcho)
                     .help(L("マイクと再生元を1つずつ使うときに、認識用のマイク音声から再生音を引きます。"))
                 Toggle(L("マイクの雑音を抑える"), isOn: $studio.micOptions.noise)
                     .help(L("一定の雑音や持続する高い音を抑えます。録音ファイルは変わりません。"))
-            }.disabled(!studio.canAdjustRecognition)
+            }.disabled(!studio.canAdjustRecognition || studio.phase == .reading)
             Section(L("文字起こし")) {
                 Toggle(L("言いよどみを減らす"), isOn: $studio.clean).disabled(!studio.canAdjustRecognition)
                     .help(studio.busy ? L("次の発話から反映") : L("言いよどみを減らす"))
@@ -285,10 +293,11 @@ struct Preferences: View {
                     Text(L("上下")).tag(false)
                     Text(L("左右")).tag(true)
                 }.pickerStyle(.segmented).fixedSize()
+                    .help(L("サイドバーで翻訳をオンにすると反映されます。"))
                 Button(L("モデルとライセンス…")) { models = true }
             }
         }
-        .formStyle(.grouped).frame(width: 470, height: 605)
+        .formStyle(.grouped).frame(width: 470, height: supportsEcho ? 645 : 665)
         .sheet(isPresented: $models) { ModelDetails(studio: studio, translation: studio.translation) }
     }
 }
@@ -346,14 +355,14 @@ private struct ModelDetails: View {
                         license("MIT", "Licenses/LICENSE-silero.txt")
                     }
                     GridRow {
-                        Text(L("話者分離"))
+                        Text(L("話者の識別"))
                         Text("Nemotron 3 Diarization")
                         license("OpenMDW 1.1", "Licenses/LICENSE-nemotron.txt")
                     }
                     GridRow {
-                        Text(L("翻訳"))
+                        Text(L("翻訳モデル"))
                         Text("PLaMo 3 Translate")
-                        Button(translation.consented ? L("詳細とライセンス…") : L("ダウンロード…")) {
+                        Button(translation.consented ? L("詳細とライセンス…") : L("利用条件と入手…")) {
                             translation.prepare(enable: false)
                         }
                         .buttonStyle(.link)
@@ -385,6 +394,6 @@ private struct ModelDetails: View {
                 Spacer()
                 Button(L("完了")) { dismiss() }.keyboardShortcut(.defaultAction)
             }
-        }.padding(22).frame(width: 544, height: document == nil ? 365 : 490)
+        }.padding(22).frame(width: ModelSheetSize.width, height: document == nil ? ModelSheetSize.height : 490)
     }
 }

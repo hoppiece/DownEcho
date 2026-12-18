@@ -24,9 +24,10 @@ struct TranslationSwitch: View {
             Toggle(isOn: Binding(get: { translation.enabled }, set: { on in
                 if on { translation.prepare(enable: true) } else { translation.disable() }
             })) {
-                Text(L("翻訳（実験的）"))
+                Text(L("翻訳"))
             }
             .toggleStyle(.switch).controlSize(.small)
+            .accessibilityLabel(L("翻訳"))
             .disabled(!translation.canPresentSetup)
             if translation.enabled {
                 Picker(L("翻訳先"), selection: Binding(get: { translation.target }, set: translation.changeTarget)) {
@@ -41,6 +42,11 @@ struct TranslationSwitch: View {
         }
         .sheet(isPresented: $translation.showSetup) { TranslationSetup(translation: translation) }
     }
+}
+
+enum ModelSheetSize {
+    static let width: CGFloat = 544
+    static let height: CGFloat = 365
 }
 
 struct TranslationSetup: View {
@@ -74,6 +80,9 @@ struct TranslationSetup: View {
                 Text("\(size(translation.received)) / \(size(translation.size))").monospacedDigit()
             case .ready:
                 Label(L("ダウンロード済み"), systemImage: "checkmark.circle")
+                if fromSettings && !translation.enabled {
+                    Text(L("サイドバーの「翻訳」をオンにすると使えます。")).foregroundStyle(.secondary)
+                }
             default:
                 Text(L("Hugging Face から取得し、このMacで翻訳します。商用利用には条件があります。"))
                     .fixedSize(horizontal: false, vertical: true)
@@ -99,7 +108,9 @@ struct TranslationSetup: View {
                 }
             }
         }
-        .padding(24).frame(width: 450)
+        .padding(24)
+        .frame(width: fromSettings ? ModelSheetSize.width : 450)
+        .frame(minHeight: fromSettings ? ModelSheetSize.height : nil)
         .interactiveDismissDisabled(translation.phase != .ready)
         .onDisappear { if translation.phase != .ready { translation.cancelSetup() } }
     }
