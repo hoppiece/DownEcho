@@ -169,21 +169,23 @@ final class Translation: ObservableObject {
         let delta = plan.update(studio.lines, from: change)
         var jobs = [Line]()
         var removed = delta.removed
-        for id in removed where results.removeValue(forKey: id) != nil { changes.record(id) }
+        var dirty = Set<UUID>()
+        for id in removed where results.removeValue(forKey: id) != nil { dirty.insert(id) }
         for row in delta.changed {
             if target.preserves(row.text) {
                 // Also invalidate any in-flight draft in the opposite language.
                 removed.append(row.id)
                 results[row.id] = TranslationResult(source: row.text, text: row.text, draft: row.preview)
-                changes.record(row.id)
+                dirty.insert(row.id)
                 continue
             }
             jobs.append(row)
             if let last = results[row.id], !row.text.hasPrefix(last.source) || !last.draft || last.text == last.source {
                 results[row.id] = nil
-                changes.record(row.id)
+                dirty.insert(row.id)
             }
         }
+        if !dirty.isEmpty { changes.record(batch: dirty) }
         let wasBusy = queue.active != nil
         queue.enqueue(jobs, target: target, removed: removed, backfill: backfill)
         if wasBusy && queue.active == nil {

@@ -46,7 +46,7 @@ final class PlaybackReference {
         guard peak > 0.00001 else { return false }
         let at = start + index - origin
         let low = max(0, at - 4000), high = min(pcm.count - n, at + 2000)
-        guard low <= high else { return false }
+        guard low <= high, vDSP.sumOfSquares(pcm[low..<high+n]) > 1e-6 else { return false }
         var dots = [Float](repeating: 0, count: high - low + 1)
         pcm.withUnsafeBufferPointer { reference in
             mic.withUnsafeBufferPointer { samples in

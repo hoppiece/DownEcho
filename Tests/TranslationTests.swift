@@ -72,6 +72,18 @@ extension Tests {
         try require(changes.since(2) == nil && changes.since(3) == [], "disable clears every rendered translation")
         for _ in 0..<40 { changes.record(a.id) }
         try require(changes.since(0) == nil, "coalesced translation changes recover after a long UI pause")
+        let start = changes.revision
+        let batch = Set((0..<500).map { _ in UUID() })
+        changes.record(batch: batch)
+        changes.record(batch: [])
+        try require(changes.revision == start + 1 && changes.since(start) == batch,
+                    "500 pass-through cues publish one update and retain precise row invalidation")
+        changes.record(a.id)
+        try require(changes.since(start) == batch.union([a.id]) && changes.since(start + 1) == [a.id],
+                    "a late XPC result coalesces with the preceding batch")
+        changes.record(nil)
+        try require(changes.since(start + 1) == nil && changes.since(changes.revision) == [],
+                    "a reset invalidates old translations without retaining their cue IDs")
         let lock = try String(contentsOfFile: "Dependencies.lock", encoding: .utf8)
         try require(TranslationModels.all.allSatisfy { item in
             !lock.contains(item.name) && ModelFile.allows(item.source) &&

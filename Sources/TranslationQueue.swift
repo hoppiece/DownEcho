@@ -182,10 +182,16 @@ struct TranslationQueue {
     }
 
     private mutating func nextPending() -> TranslationJob? {
-        if let job = final.popFirst() { return job }
+        if let job = final.popFirst() {
+            if final.isEmpty { final = [] }
+            return job
+        }
         if !drafts.isEmpty { return drafts.removeFirst() }
         if let job = interrupted { interrupted = nil; return job }
-        return history.popFirst()
+        // ArraySlice can retain every completed job after a long import.
+        guard let job = history.popFirst() else { return nil }
+        if history.isEmpty { history = [] }
+        return job
     }
 
     mutating func next() -> TranslationJob? {
@@ -210,18 +216,27 @@ struct TranslationQueue {
 // nil denotes a full refresh (direction change, reset or a long UI suspension).
 struct TranslationChanges {
     private(set) var revision = 0
-    private var recent = [UUID?]()
+    private var recent = [Set<UUID>]()
 
     mutating func record(_ id: UUID?) {
+        if let id { record(batch: [id]) }
+        else { recent.removeAll(keepingCapacity: true); revision += 1 }
+    }
+
+    // A fixed target may pass through hundreds of cues in one main-thread
+    // update. Keep one revision per batch and bound retained history.
+    mutating func record(batch: Set<UUID>) {
+        guard !batch.isEmpty else { return }
+        guard batch.count <= 4096 else { record(nil); return }
         if recent.count == 32 { recent.removeFirst() }
-        recent.append(id)
+        recent.append(batch)
         revision += 1
     }
 
     func since(_ previous: Int) -> Set<UUID>? {
         guard previous >= revision - recent.count, previous <= revision else { return nil }
-        let suffix = recent.suffix(revision - previous)
-        if suffix.contains(nil) { return nil }
-        return Set(suffix.compactMap { $0 })
+        var ids = Set<UUID>()
+        for batch in recent.suffix(revision - previous) { ids.formUnion(batch) }
+        return ids
     }
 }

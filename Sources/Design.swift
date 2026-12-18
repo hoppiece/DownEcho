@@ -647,11 +647,19 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
         if dataChanged || translationChanged || media != oldMedia {
             let delta = studio.changes.since(revision)
             let oldCount = rows.count
-            let first = media == oldMedia && delta.first == Int.max ? oldCount :
-                transcript.update(studio.lines, from: media == oldMedia ? delta.first : 0)
+            let first = delta.first == Int.max ? oldCount : transcript.update(studio.lines, from: delta.first)
             refreshFrom = min(refreshFrom, delta.labels ? 0 : first)
             revision = studio.changes.revision
             var changed = IndexSet(integersIn: first..<rows.count)
+            // Adding a recording changes the playback gutter only for its
+            // own session. Earlier sessions retain their measured heights.
+            if media != oldMedia {
+                let affected = oldMedia.symmetricDifference(media)
+                for i in 0..<first where affected.contains(rows[i].first.session) {
+                    changed.insert(i)
+                    refreshFrom = min(refreshFrom, i)
+                }
+            }
             if let translated {
                 for id in translated {
                     if let position = transcript.positions[id] { changed.insert(position) }

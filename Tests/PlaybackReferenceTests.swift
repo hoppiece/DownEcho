@@ -5,6 +5,13 @@ extension Tests {
     static func checkPlaybackReference() throws {
         let app = Track.app(id: "test", name: "Call")
         let options = MicrophoneOptions()
+        try require(MicrophoneOptions.supportsEcho([.mic, .system]) &&
+                    MicrophoneOptions.supportsEcho([.mic, app]) &&
+                    !MicrophoneOptions.supportsEcho([.mic]) &&
+                    !MicrophoneOptions.supportsEcho([.mic, .file]) &&
+                    !MicrophoneOptions.supportsEcho([.mic, app, .app(id: "other", name: "Music")]) &&
+                    !MicrophoneOptions.supportsEcho([.system, app]),
+                    "settings and processing require one mic and a single playback reference")
         try require(MicrophoneProcessing.make(options, tracks: [.mic]) == nil &&
                     MicrophoneProcessing.make(options, tracks: [.system]) == nil &&
                     MicrophoneProcessing.make(options, tracks: [.mic, .file]) == nil &&
@@ -50,6 +57,18 @@ extension Tests {
         let unrelated = try run(local, playback: far)
         try require(unrelated == local, "no delay lock leaves independent mic samples unchanged")
         let leak = far.map { $0 * -0.24 }
+        let silent = [Float](repeating: 0, count: count)
+        let micOnly = try run(local, playback: silent)
+        try require(micOnly == local, "silent playback bypasses DSP without shifting the mic clock")
+        // The first active block follows a bypassed block. Its first output
+        // frame still belongs to the local speaker, including the last sample.
+        let cut = 16 * 8 * MicrophoneProcessing.frame
+        let render = Array(silent[..<cut] + far[cut...])
+        let captured = Array(local[..<cut] + leak[cut...])
+        let switched = try run(captured, playback: render)
+        try require(switched[..<cut] == local[..<cut] &&
+                    vDSP.sumOfSquares(switched[cut...]) < 0.01 * vDSP.sumOfSquares(leak[cut...]),
+                    "starting playback after bypass preserves the full reply and cancels the new echo")
         for skew in [-0.073, 0.04] {
             let cancelled = try run(leak, playback: far, skew: skew)
             try require(vDSP.sumOfSquares(cancelled) < 0.01 * vDSP.sumOfSquares(leak),

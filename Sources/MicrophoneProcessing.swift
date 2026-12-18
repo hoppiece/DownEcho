@@ -5,6 +5,10 @@ import Foundation
 struct MicrophoneOptions: Equatable {
     var echo = true
     var noise = false
+
+    static func supportsEcho(_ tracks: Set<Track>) -> Bool {
+        tracks.count == 2 && tracks.contains(.mic) && tracks.contains(where: \.isPlayback)
+    }
 }
 
 // All state is local to a single live microphone route. Never process
@@ -20,7 +24,7 @@ final class MicrophoneProcessing {
     private var bufferedFrame = false
 
     static func make(_ options: MicrophoneOptions, tracks: Set<Track>) -> MicrophoneProcessing? {
-        let echo = options.echo && tracks.count == 2 && tracks.contains(where: \.isPlayback)
+        let echo = options.echo && MicrophoneOptions.supportsEcho(tracks)
         guard tracks.contains(.mic), echo || options.noise else { return nil }
         return MicrophoneProcessing(echo: echo, noise: options.noise)
     }
@@ -73,7 +77,7 @@ final class MicrophoneProcessing {
             if aligned { filter.resetEcho() }
             let padding = (frame - count % frame) % frame
             audio += repeatElement(0, count: padding)
-            let render = reference?.samples(at: time, count: audio.count)
+            let render = !suppressNoise && reference?.lag == nil ? nil : reference?.samples(at: time, count: audio.count)
             let early = reference?.earlyResidual(audio, at: time)
             for i in stride(from: 0, to: audio.count, by: frame) {
                 let range = i..<i+frame
@@ -141,6 +145,13 @@ private final class SpeechFilter {
     }
 
     func run(_ audio: ArraySlice<Float>, render: ArraySlice<Float>?, early: ArraySlice<Float>? = nil) -> [Float] {
+        // No delay lock yet (e.g. headphones). Preserve the same one-frame
+        // handoff as overlap-add, without running a canceller on silence.
+        if render == nil && !noise && !useProcessedFrame && echoTail == 0 {
+            let passthrough = previous
+            previous = Array(audio)
+            return passthrough
+        }
         func int16(_ value: Float) -> Int16 {
             Int16(clamping: Int((min(1, max(-1, value)) * 32767).rounded()))
         }

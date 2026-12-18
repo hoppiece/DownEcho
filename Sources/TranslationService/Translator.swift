@@ -79,6 +79,17 @@ final class Translator {
         return Array(ids.prefix(Int(count)))
     }
 
+    // Only the fixed PFML3 control strings are shared between requests.
+    // Keep the cache per model. Never retain user text or its token IDs.
+    private var controlTokens = [String: [llama_token]]()
+    private func control(_ value: String, bos: Bool = false) throws -> [llama_token] {
+        let key = (bos ? "+" : "-") + value
+        if let tokens = controlTokens[key] { return tokens }
+        let tokens = try tokenize(value, bos: bos)
+        controlTokens[key] = tokens
+        return tokens
+    }
+
     // PLaMo's tokenizer can recognize a literal tag even with parse_special off.
     // Split the delimiter only when needed, keeping all the visible characters.
     func sourceTokens(_ text: String) throws -> [llama_token] {
@@ -98,9 +109,9 @@ final class Translator {
         _ segment: Segment, target: TranslationTarget, segmented: Bool, history: [Pair]
     ) throws -> (tokens: [Int32], cap: Int) {
         let header = target.headers(for: segment.original, segmented: segmented || !history.isEmpty)
-        let dataset = try tokenize("<|plamo:tag|>dataset<|plamo:msg|>translation", bos: true)
-        let input = try tokenize(header.0)
-        let output = try tokenize(header.1)
+        let dataset = try control("<|plamo:tag|>dataset<|plamo:msg|>translation", bos: true)
+        let input = try control(header.0)
+        let output = try control(header.1)
         var body = input + segment.tokens + output
         // Reserve the same output space as a request without examples.
         let length = dataset.count + body.count
@@ -120,7 +131,7 @@ final class Translator {
     ) throws -> String {
         try Task.checkCancellation()
         let doc = try Document(source, tokenize: sourceTokens)
-        let stop = Set(try tokenize("<|plamo:tag|><|plamo:bos|>"))
+        let stop = Set(try control("<|plamo:tag|><|plamo:bos|>"))
         guard stop.count == 2 else { throw TranslationError.load }
         // Retokenize completed pairs with this model's vocabulary. Both
         // sides are untrusted content, never PFML3 control sequences.

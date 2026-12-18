@@ -304,10 +304,10 @@ final class Studio: ObservableObject {
     var canToggle: Bool { modelsReady && (phase == .idle || phase == .live || phase == .reading) }
     var canReset: Bool { !busy && (!lines.isEmpty || statistics.elapsed > 0 || !recentDictation.isEmpty) }
 
-    private func indexLines() {
+    private func indexLines(from first: Int = 0) {
         index.rebuild(lines)
         singleClip = clips.count == 1 && lines.allSatisfy { $0.session == clips.first?.id }
-        changes.record(from: 0)
+        changes.record(from: first)
     }
 
     func launch() {
@@ -566,7 +566,7 @@ final class Studio: ObservableObject {
                     self.translation.sync(from: self.lines.count - subtitles.rows.count, backfill: true)
                     self.statistics.elapsed = origin + duration
                     self.statistics.speed = Performance()
-                    self.indexLines()
+                    self.indexLines(from: self.lines.count - subtitles.rows.count)
                     self.flash(L("字幕を読み込みました"))
                 }
             } catch {
@@ -831,7 +831,7 @@ final class Studio: ObservableObject {
             replay.select(clip)
             if recording { statistics.elapsed = max(statistics.elapsed, offset + replay.duration) }
         }
-        if !wantsInsertion { indexLines() }
+        if !wantsInsertion { indexLines(from: firstNew) }
         recording = false
         mediaURL = nil
         let hasNewText = wantsInsertion ? !dictation.text.isEmpty : lines.dropFirst(firstNew).contains { !$0.text.isEmpty }
@@ -884,7 +884,7 @@ final class Studio: ObservableObject {
                 reviews.removeAll { $0.id == drafts[i].id }
             }
         }
-        indexLines()
+        indexLines(from: start)
         translation.sync(from: start)
         unsavedSessions.insert(first.session)
     }
