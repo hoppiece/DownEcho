@@ -1,16 +1,124 @@
-name: macOS checks
-on: [push, pull_request]
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['v*']
 
 permissions:
   contents: read
 
 jobs:
-  unit:
+  verify:
+    name: macOS build and tests
     runs-on: macos-15
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the release tag against main
+        if: startsWith(github.ref, 'refs/tags/') && !github.event.deleted
+        run: |
+          # Allow retries after main advances, excluding side-branch commits.
+          git rev-list --first-parent origin/main | grep -Fx "$(git rev-parse HEAD)"
+          version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
+          [[ "$GITHUB_REF_NAME" == "v$version" ]]
+      - name: Test transcription, replay, model verification and input changes
+        run: ./build.sh unit
+      - name: Build and verify the distribution ZIP without model weights
+        run: |
+          ./build.sh distribution
+          ./Scripts/package.sh
+      - name: Reject ad hoc packages for distribution
+        run: |
+          version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
+          status=0
+          APPLE_TEAM_ID=TESTTEAM01 GITHUB_REF_NAME="v$version" ./Scripts/package.sh release || status=$?
+          # codesign reports 3 for a valid signature that fails the requirement.
+          test "$status" -eq 3
+
+  sign:
+    name: Sign and notarize
+    needs: verify
+    if: github.repository == 'hoppiece/DownEcho' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.deleted
+    runs-on: macos-15
+    timeout-minutes: 350
+    environment: apple-release
+    env:
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check the application and run unit tests without model weights
-        run: ./build.sh unit
+      - name: Build the tagged app
+        run: ./build.sh distribution
+      - name: Sign the framework and app
+        env:
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: ./Scripts/sign-release.sh
+      - name: Submit to Apple and staple the notarization ticket
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: ./Scripts/notarize.sh
+      - name: Verify Gatekeeper and the ticket after extracting the final ZIP
+        run: ./Scripts/package.sh release
+      - name: Stage the release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: DownEcho-macOS-arm64
+          path: .build/dist/DownEcho-macOS-arm64.zip*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release:
+    name: Publish GitHub Release
+    needs: sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: DownEcho-macOS-arm64
+      - name: Verify the release ZIP
+        run: sha256sum --check DownEcho-macOS-arm64.zip.sha256
+      - name: Attest build provenance for the release ZIP
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: DownEcho-macOS-arm64.zip
+          create-storage-record: false
+      - name: Publish the verified ZIP and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip=DownEcho-macOS-arm64.zip
+          cat > notes.md <<EOF
+          **Apple silicon · macOS 15+**
+
+          Unzip **DownEcho-macOS-arm64.zip** and move **DownEcho.app** to Applications.
+          The app is signed with Developer ID and notarized by Apple. On first launch, confirm the model download from Hugging Face (2.55 GB). Transcription runs offline.
+
+          ZIP を展開して **DownEcho.app** を「アプリケーション」に移動してください。
+          Developer ID で署名し、Apple の公証を受けています。初回に確認後、Hugging Face から約 2.55 GB のモデルを取得します。文字起こしはオフラインで動作します。
+
+          [English](https://github.com/hoppiece/DownEcho/blob/$GITHUB_REF_NAME/README.md) · [日本語](https://github.com/hoppiece/DownEcho/blob/$GITHUB_REF_NAME/README.ja.md)
+
+          ~~~sh
+          gh attestation verify DownEcho-macOS-arm64.zip --repo hoppiece/DownEcho --signer-workflow hoppiece/DownEcho/.github/workflows/ci.yml --source-ref $GITHUB_REF
+          ~~~
+          EOF
+          # Notarization can take hours. Refuse to publish under a changed tag.
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF" --jq .sha)" = "$GITHUB_SHA"
+          gh release create "$GITHUB_REF_NAME" "$zip" "$zip.sha256" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "DownEcho $GITHUB_REF_NAME" \
+            --notes-file notes.md

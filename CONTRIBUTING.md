@@ -58,3 +58,27 @@ permission grants. Set `DOWNECHO_SIGN_IDENTITY` to a local signing identity
 name or hash to keep a consistent identity. The script does not request a
 secure timestamp or notarization. If Accessibility lists an older build,
 remove it and add the running copy using **Show This Copy of DownEcho in Finder**.
+
+## Releases
+
+Run `./build.sh distribution` followed by `./Scripts/package.sh` to test the
+downloadable ZIP. This variant embeds the pinned model manifest. The default
+build continues to bundle the weights. Test first launch with a clean model
+directory, cancellation, a damaged file and an offline relaunch.
+
+Use a GitHub environment named `apple-release` restricted to `v*` tags.
+Only trusted maintainers should be able to create or move release tags.
+Configure the environment variable `APPLE_TEAM_ID` and four secrets.
+
+- `APPLE_CERTIFICATE_P12` holds the base64 PKCS#12 for one Developer ID
+  Application identity, including its private key.
+- `APPLE_CERTIFICATE_PASSWORD` unlocks the PKCS#12.
+- `APPLE_ID` and `APPLE_APP_SPECIFIC_PASSWORD` authorize Apple notarization.
+
+Update both version fields in `Info.plist`. Once the macOS checks pass on
+main, push a tag matching the marketing version, e.g. `v1.0.0`. CI checks
+that the tagged commit belongs to main's first-parent history. A separate
+macOS runner signs the framework and app, deletes its temporary keychain,
+submits the app to Apple and staples the ticket. The workflow extracts the
+final ZIP and verifies its signatures, entitlements, ticket and Gatekeeper
+assessment before publishing the archive, SHA-256 checksum and provenance.
