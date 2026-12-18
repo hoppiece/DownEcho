@@ -1,38 +1,47 @@
 # <img src="docs/images/icon.png" width="44" alt=""> DownEcho
 
-[English](README.md) · [音声処理の仕組み](docs/architecture.ja.md) · [開発とテスト](CONTRIBUTING.md)
+[English](README.md) · [アーキテクチャ](docs/architecture.ja.md) · [開発とテスト](CONTRIBUTING.md)
 
-DownEcho は Apple Silicon 搭載の Mac で、マイク入力、Mac の再生音、音声ファイルを文字に起こします。音声認識と話者分離は Mac 内で処理します。画面表示は日本語と英語に対応しています。
+Apple Silicon 搭載の Mac で、マイク入力・Mac の再生音・音声ファイルをローカルで話者分離し文字起こしする macOS アプリです。
+
+**Cohere Transcribe 2**（2B `Q8_0`）、**NVIDIA Nemotron 3 Diarization**（`BF16`）、**Silero VAD v6.2**（`F32`）を `transcribe.cpp`（`ggml`）経由で単一のネイティブアプリに統合しています。クラウド API・Python 環境・仮想オーディオドライバは不要です。モデルの重みはビルド時にアプリ内へ同梱され、実行時の通信コードを持たないため、音声や認識結果が外部へ送信されることはありません。
 
 ![架空の会話を使った動作例。途中結果が話者ごとに確定し、録音を聞き返すと該当箇所が青くなります。](docs/images/demo-ja.gif)
 
+## 主な機能
+
+- **ローカル音声認識＋話者分離**: Cohere Transcribe 2（日本語・英語の自動判定または固定、逐語／言いよどみ低減）と Nemotron 3 Diarization（入力元・収録ごとに最大 8 話者）を組み合わせて処理します。収録中は途中結果を表示しつつ、発話確定時に話者付きの発話区間へ整理します。
+- **仮想ドライバ不要の音声取得**: マイク入力（`AVAudioEngine`）に加え、Core Audio プロセスタップ（`AudioHardwareCreateProcessTap`）で Mac 全体またはアプリ単位の再生音を取得します（音声のみ取得し、画面映像・音量・出力ルーティングには干渉しません）。収録中のソース切り替えも同一タイムライン上で行えます。
+- **ファイル文字起こしと同期再生**: 音声ファイル（`⌘O`）のオフライン処理に対応します。ライブ収録時に「録音を保存」を有効にすると 16 kHz モノラル WAV を保存でき、0.5×〜2× 再生・発話ループ・話者名の変更・TXT / SRT 書き出しが可能です。音声と SRT を一緒に開くと、再推論なしで同期再生を復元できます。
+- **⌘ 2回押しでの音声入力**: 他のアプリの入力欄で同じ `⌘` キーを 2 回押すと、マイク音声を認識して貼り付けます（アクセシビリティ許可が必要）。元のクリップボード内容を退避・復元します。
+- **日英 UI**: アプリの表示言語と音声認識の対象言語を独立して切り替えられます。
+
 ## ビルド
 
-macOS 15 以降と、Swift 6 を含む Xcode または Command Line Tools が必要です。リポジトリのルートで実行します。
+Apple Silicon 搭載 Mac、macOS 15 以降、Swift 6 を含む Xcode または Command Line Tools が必要です。
 
 ```sh
 ./build.sh
 open .build/DownEcho.app
 ```
 
-初回に推論ライブラリと約 2.4 GiB のモデルをダウンロードし、[SHA-256](Dependencies.lock) を照合します。ビルド後はオフラインで使えます。
+初回ビルド時に `TranscribeCpp.xcframework`（`v0.6.0`）と約 2.4 GiB の GGUF モデルを取得し、[Dependencies.lock](Dependencies.lock) の SHA-256 を検証したうえで `DownEcho.app/Contents/Resources/Models/` に同梱します。ビルド後は完全にオフラインで動作します。
 
-## 使い方
+デフォルトではアドホック署名を使用します。再ビルド時に macOS の権限許可を維持したい場合は `DOWNECHO_SIGN_IDENTITY` を指定してください（詳細は [CONTRIBUTING.md](CONTRIBUTING.md)）。
 
-- **文字起こし**　入力元を選び、「開始」または ⌃⌥スペース。収録中も入力を切り替えられます。アプリを絞るときは「再生元」で選び、「完了」を押します。通話をミュートしても DownEcho のマイクは有効です。
-- **音声入力**　他のアプリの入力欄で、同じ ⌘ キーを2回押して開始し、もう一度2回押して停止します。マイクだけを使い、アクセシビリティの許可を受けてクリップボード経由で貼り付けます。
-- **聞き返す**　音声ファイルは ⌘O で開きます。収録した音声を残す場合は開始前に「録音を保存」をオンにします。発話の再生ボタンでその箇所を聞き返せます。話者名はクリックして変更できます。
-- **保存する**　終了前に本文を TXT または SRT で保存します。音声と SRT を一緒に開くと同期再生を復元できます。録音が複数ある場合は、それぞれ「この音声の字幕を保存」を選びます。
+## 運用上の注意
 
-マイクとシステムオーディオ録音は、使う機能に応じて macOS で許可します。DownEcho は音声や認識文を外部に送信しません。機密情報を扱う際は、保存先の同期設定やクリップボード管理アプリも確認してください。
+- **ショートカット**: `⌃⌥Space` でアプリ内の文字起こしを開始・停止します。左右いずれかの `⌘` 2 回押しは他アプリへのマイク音声入力専用です。
+- **権限**: 機能に応じてマイク・システムオーディオ録音、および `⌘` 2 回押し音声入力用にアクセシビリティの許可が必要です。通話アプリ側でミュートしても DownEcho のマイク入力は有効のままになります。
+- **ローカル保存とプライバシー**: 音声やテキストの外部送信は行いません。WAV / TXT / SRT はアトミックな書き換えと所有者のみ読み書き可能な権限（`0600`）でローカル保存され、アプリ終了時に本文を自動保存することはありません。Core Audio プロセスタップおよびアクセシビリティ音声入力の制約上 App Sandbox は無効であり、音声入力時は一時的にクリップボード（`TransientType` / `ConcealedType` 付与）を経由するため、機密情報を扱う際はクラウド同期フォルダやクリップボード管理ツールの設定も確認してください。
 
 ## モデルとライセンス
 
-| 使用技術 | 用途 | ライセンス |
-| --- | --- | --- |
-| [Silero VAD v6.2](https://github.com/snakers4/silero-vad/tree/v6.2) | 発話検出 | MIT |
-| [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)・[論文](https://arxiv.org/abs/2612.19230) | 音声認識、2B Q8_0 | Apache-2.0 |
-| [NVIDIA Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization)・[論文](https://arxiv.org/abs/2611.12246) | 話者分離、BF16 | OpenMDW-1.1 |
-| [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) と ggml | 推論 | MIT |
+| コンポーネント | 役割 | 量子化 / 実行基盤 | ライセンス |
+| --- | --- | --- | --- |
+| [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)・[論文](https://arxiv.org/abs/2612.19230) | 音声認識（2B） | `Q8_0` GGUF | Apache-2.0 |
+| [NVIDIA Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization)・[論文](https://arxiv.org/abs/2611.12246) | 話者分離（最大 8 人/系統） | `BF16` GGUF | OpenMDW-1.1 |
+| [Silero VAD v6.2](https://github.com/snakers4/silero-vad/tree/v6.2) | 発話区間検出（32 ms） | `F32` GGUF | MIT |
+| [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) / `ggml` | Metal / CPU 推論 | `CTranscribe.framework` | MIT |
 
-DownEcho 本体は [Apache-2.0](LICENSE) です。GGUF への変換元と同梱物のライセンスは[第三者の著作物について](Resources/Licenses/Models.txt)に記載しています。
+DownEcho 本体のライセンスは [Apache-2.0](LICENSE) です。GGUF 変換元および同梱物のライセンスは [Resources/Licenses/Models.txt](Resources/Licenses/Models.txt)、パイプラインの内部設計は [docs/architecture.ja.md](docs/architecture.ja.md) を参照してください。

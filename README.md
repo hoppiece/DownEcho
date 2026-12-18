@@ -1,38 +1,47 @@
 # <img src="docs/images/icon.png" width="44" alt=""> DownEcho
 
-[日本語](README.ja.md) · [How it works](docs/architecture.md) · [Contributing](CONTRIBUTING.md)
+[日本語](README.ja.md) · [Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md)
 
-DownEcho transcribes microphone input, Mac audio and audio files on Apple silicon. It runs speech recognition and speaker diarization locally. The interface is available in English and Japanese.
+A macOS application for local speech recognition and speaker diarization of microphone input, Mac audio, and audio files on Apple silicon.
+
+All inference runs on-device via `transcribe.cpp` (`ggml`), combining **Cohere Transcribe 2** (2B `Q8_0`), **NVIDIA Nemotron 3 Diarization** (`BF16`), and **Silero VAD v6.2** (`F32`) in a single native binary—no cloud API, Python runtime, or virtual audio driver. Model weights are bundled at build time and the app contains no runtime networking code, so audio and transcripts never leave the machine.
 
 ![A sample conversation. Drafts become speaker turns, then the selected passage is highlighted during replay.](docs/images/demo-en.gif)
 
+## Capabilities
+
+- **Local ASR + diarization**: Runs Cohere Transcribe 2 (Japanese / English, automatic or fixed language, verbatim or clean style) alongside Nemotron 3 Diarization (up to 8 speakers per track and session). Provisional drafts update live, then resolve into speaker-attributed turns.
+- **Audio capture without virtual drivers**: Captures microphone input (`AVAudioEngine`) and either the Mac system mix or individual apps via Core Audio process taps (`AudioHardwareCreateProcessTap` — audio-only, no screen frames, no output volume or routing changes). Live sources can be switched on a single recording timeline.
+- **File transcription & synchronized replay**: Open audio files (`⌘O`) for offline processing, or enable **Save audio** before a live session to write a 16 kHz mono WAV. Replay supports 0.5×–2× speed, cue looping, speaker renaming, and TXT / SRT export. Reopening an audio file with its SRT restores synchronized replay without re-running inference.
+- **Double-⌘ dictation**: Double-tap the same `⌘` key in another app's text field to dictate from the microphone. Requires Accessibility access and pastes via a temporary pasteboard lease that restores prior contents.
+- **Bilingual UI**: English and Japanese interface, configured independently of the speech recognition language.
+
 ## Build
 
-Requires macOS 15 or later and Xcode or Command Line Tools with Swift 6. From the repository root, run
+Requires Apple silicon, macOS 15 or later, and Xcode or Command Line Tools with Swift 6.
 
 ```sh
 ./build.sh
 open .build/DownEcho.app
 ```
 
-The first build downloads the runtime and about 2.4 GiB of model weights. The script checks [pinned SHA-256 hashes](Dependencies.lock). The app can then run offline.
+The first build downloads `TranscribeCpp.xcframework` (`v0.6.0`) and ~2.4 GiB of GGUF weights, verifies their [pinned SHA-256 digests](Dependencies.lock), and embeds them into `DownEcho.app/Contents/Resources/Models/`. Once built, the app runs completely offline.
 
-## Use
+Builds are ad hoc signed by default; set `DOWNECHO_SIGN_IDENTITY` to keep macOS permission grants across rebuilds (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
-- **Live audio** — Choose a source and press **Start** or ⌃⌥Space. Switch sources during capture. For individual apps, choose **Audio source** and click **Done**. Muting a call leaves DownEcho’s microphone active.
-- **Dictation** — Focus a text field in another app. Tap the same ⌘ key twice to start and twice to stop. This uses only the microphone and needs Accessibility access. Text passes through the clipboard.
-- **Files and replay** — Open audio with ⌘O. For live sessions, enable **Save audio** before starting if you want a WAV. Click a speaker name to rename it or a play button to hear the passage.
-- **Export** — Save text or SRT subtitles before quitting. For synced replay, open the audio and its SRT together. With multiple recordings, use **Save Subtitles for This Audio** for each one.
+## Usage notes
 
-macOS requests microphone and system audio access as needed. DownEcho does not upload audio or transcripts. Check the settings of clipboard managers and synced folders before handling sensitive material.
+- **Shortcuts**: `⌃⌥Space` starts/stops in-app transcription. Double-tapping left or right `⌘` starts/stops mic-only dictation in another app.
+- **Permissions**: macOS prompts for Microphone and System Audio Recording as needed; Accessibility is only required for double-⌘ dictation. Muting inside a call app does not mute DownEcho's microphone.
+- **Local storage & privacy**: Audio and transcripts are never transmitted. Saved WAV, TXT, and SRT files are written locally with owner-only permissions (`0600`) via atomic rename; transcripts are not persisted automatically on quit. Note that DownEcho is not sandboxed (required for Core Audio process taps and Accessibility dictation), and dictation briefly uses the system pasteboard tagged `TransientType` / `ConcealedType`—review synced folder and clipboard manager settings when handling sensitive material.
 
 ## Models and licenses
 
-| Component | Role | License |
-| --- | --- | --- |
-| [Silero VAD v6.2](https://github.com/snakers4/silero-vad/tree/v6.2) | Speech detection | MIT |
-| [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) · [paper](https://arxiv.org/abs/2612.19230) | Speech recognition, 2B Q8_0 | Apache-2.0 |
-| [NVIDIA Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) · [paper](https://arxiv.org/abs/2611.12246) | Speaker activity, BF16 | OpenMDW-1.1 |
-| [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) and ggml | Inference | MIT |
+| Component | Role | Quantization / Runtime | License |
+| --- | --- | --- | --- |
+| [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) · [paper](https://arxiv.org/abs/2612.19230) | Speech recognition (2B) | `Q8_0` GGUF | Apache-2.0 |
+| [NVIDIA Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) · [paper](https://arxiv.org/abs/2611.12246) | Speaker diarization (≤ 8 speakers/track) | `BF16` GGUF | OpenMDW-1.1 |
+| [Silero VAD v6.2](https://github.com/snakers4/silero-vad/tree/v6.2) | Frame-level VAD (32 ms) | `F32` GGUF | MIT |
+| [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) & `ggml` | Metal / CPU inference | `CTranscribe.framework` | MIT |
 
-DownEcho is licensed under [Apache-2.0](LICENSE). See [third-party notices](Resources/Licenses/Models.txt) for the GGUF conversions and bundled dependencies.
+DownEcho is licensed under [Apache-2.0](LICENSE). See [Resources/Licenses/Models.txt](Resources/Licenses/Models.txt) for GGUF conversions and bundled third-party notices, and [docs/architecture.md](docs/architecture.md) for pipeline internals.
