@@ -9,7 +9,7 @@ struct TranscriptView: View {
     @State private var drafts = [Line]()
 
     var body: some View {
-        TranscriptTable(studio: studio, cursor: cursor) { block in
+        TranscriptTable(translation: studio.translation, studio: studio, cursor: cursor) { block in
             drafts = block.lines
             editing = block
         }
@@ -99,6 +99,7 @@ private struct SpeakerEditor: View {
 }
 
 private struct TranscriptTable: NSViewRepresentable {
+    @ObservedObject var translation: Translation
     @ObservedObject var studio: Studio
     @ObservedObject var cursor: PlaybackCursor
     let edit: (TranscriptBlock) -> Void
@@ -134,7 +135,7 @@ private enum RowStyle {
         .font: font, .paragraphStyle: paragraph, .foregroundColor: NSColor.labelColor
     ]
     static let provisional = regular.merging([.foregroundColor: NSColor.secondaryLabelColor]) { _, new in new }
-    static func body(_ block: TranscriptBlock, active: Set<UUID> = []) -> NSAttributedString {
+    static func body(_ block: TranscriptBlock, translations: [UUID: TranslationResult], active: Set<UUID> = []) -> NSAttributedString {
         if block.text.isEmpty { return NSAttributedString(string: L("未認識"), attributes: provisional) }
         let body = NSMutableAttributedString(string: block.text, attributes: regular)
         for (line, range) in zip(block.lines, block.ranges) {
@@ -142,6 +143,22 @@ private enum RowStyle {
             if block.lines.count > 1 && active.contains(line.id) {
                 body.addAttribute(.backgroundColor, value: NSColor.controlAccentColor.withAlphaComponent(0.22), range: range)
             }
+        }
+        var first = true
+        for line in block.lines {
+            guard let result = translations[line.id] else { continue }
+            let value = result.text
+            var style = provisional
+            style[.font] = NSFont.systemFont(ofSize: 14)
+            if result.draft { style[.foregroundColor] = NSColor.tertiaryLabelColor }
+            if active.contains(line.id) {
+                style[.backgroundColor] = NSColor.controlAccentColor.withAlphaComponent(0.15)
+            }
+            let separator = first ? "\n" : (body.string.last.map { a in
+                value.first.map { Transcript.needsSpace(a, $0) } ?? false
+            } == true ? " " : "")
+            body.append(NSAttributedString(string: separator + value, attributes: style))
+            first = false
         }
         return body
     }
@@ -215,6 +232,7 @@ private final class TranscriptCell: NSTableCellView {
         button.toolTip = title
     }
 
+    private var translated = [TranslationResult?]()
     func configure(_ next: TranscriptBlock, in panel: TranscriptPanel) {
         guard let studio = panel.studio else { return }
         let row = next.first
@@ -227,10 +245,12 @@ private final class TranscriptCell: NSTableCellView {
             setSymbol(copyButton, "doc.on.doc", L("発話をコピー"))
             setSymbol(pencil, "pencil", L("編集"))
         }
-        if block?.lines != next.lines || playing != highlighted || language != studio.interfaceLanguage {
+        let values = next.lines.map { studio.translation.results[$0.id] }
+        if block?.lines != next.lines || playing != highlighted || language != studio.interfaceLanguage || values != translated {
+            translated = values
             language = studio.interfaceLanguage
             highlighted = playing
-            bodyField.attributedStringValue = RowStyle.body(next, active: playing)
+            bodyField.attributedStringValue = RowStyle.body(next, translations: studio.translation.results, active: playing)
         }
         block = next
         play.isHidden = !hasMedia || busy
@@ -387,6 +407,7 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
     private let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("text"))
     private let jump = NSButton()
     private let measure = RowStyle.field()
+    private var translationRevision = 0
     private var transcript = TranscriptLayout()
     private var rows: [TranscriptBlock] { transcript.blocks }
     private var heights = [UUID: CGFloat]()
@@ -508,7 +529,7 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
         let line = rows[row]
         if let cached = heights[line.id] { return cached }
         let w = RowStyle.textWidth(column.width, play: media.contains(line.first.session))
-        measure.attributedStringValue = RowStyle.body(line)
+        measure.attributedStringValue = RowStyle.body(line, translations: studio?.translation.results ?? [:])
         let size = measure.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: w, height: 1_000_000))
         let h = 44 + ceil(max(19, size?.height ?? 19))
         heights[line.id] = h
@@ -550,11 +571,14 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
         self.studio = studio
         self.edit = edit
         let nextActive = Set(cursor.active.map(\.id))
+        let translated = studio.translation.changes.since(translationRevision)
+        let translationChanged = translationRevision != studio.translation.changes.revision
+        translationRevision = studio.translation.changes.revision
         let dataChanged = revision != studio.changes.revision || transcript.count != studio.lines.count
         let flagsChanged = absolute != studio.absolute || busy != studio.busy
         let seek = cursor.jump != lastJump
         let cueChanged = focus != cursor.focus
-        guard dataChanged || flagsChanged || seek || nextActive != active || cueChanged else { return }
+        guard dataChanged || translationChanged || flagsChanged || seek || nextActive != active || cueChanged else { return }
         changing = true
         defer {
             lastY = scroll.contentView.bounds.minY
@@ -577,14 +601,22 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
         active = busy ? [] : nextActive
         focus = busy ? nil : cursor.focus
         lastJump = cursor.jump
-        if dataChanged || media != oldMedia {
+        if dataChanged || translationChanged || media != oldMedia {
             let delta = studio.changes.since(revision)
             let oldCount = rows.count
             let first = media == oldMedia && delta.first == Int.max ? oldCount :
                 transcript.update(studio.lines, from: media == oldMedia ? delta.first : 0)
             refreshFrom = min(refreshFrom, delta.labels ? 0 : first)
             revision = studio.changes.revision
-            let changed = IndexSet(integersIn: first..<rows.count)
+            var changed = IndexSet(integersIn: first..<rows.count)
+            if let translated {
+                for id in translated {
+                    if let position = transcript.positions[id] { changed.insert(position) }
+                }
+            } else {
+                changed = IndexSet(integersIn: rows.indices)
+                refreshFrom = 0
+            }
             for i in changed { heights[rows[i].id] = nil }
             if heights.count > rows.count + 32 {
                 heights = heights.filter { transcript.positions[$0.key] != nil }
@@ -603,7 +635,7 @@ private final class TranscriptPanel: NSView, NSTableViewDataSource, NSTableViewD
             }
         }
         if reviewing && followingAudio && !dragging && (seek || cueChanged) { reveal() }
-        refreshVisible(from: refreshFrom, also: activeChanges)
+        refreshVisible(from: refreshFrom, also: activeChanges.union(translated ?? []))
     }
 
     private var targetRect: NSRect? {

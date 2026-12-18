@@ -3,3 +3,7 @@ Copyright 2026 DownEcho contributors
 
 The application includes software and models from other projects when built.
 See Resources/Licenses/Models.txt and the adjacent license and notice files.
+
+Built with PLaMo
+Translation code adapted from ClipBabel (https://github.com/hoppiece/ClipBabel),
+licensed under Apache-2.0. Modified for per-cue translation in DownEcho.

@@ -66,7 +66,7 @@ struct ModelSetup: View {
         .task(id: transfer) {
             guard let token = transfer else { return }
             do {
-                try await studio.models.download(pending) { count in
+                try await ModelDownloader(directory: studio.models.directory).download(pending) { count in
                     Task { @MainActor in
                         if transfer == token { bytes = max(bytes, count) }
                     }

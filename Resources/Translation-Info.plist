@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+    <key>CFBundleExecutable</key><string>Translation</string>
+    <key>CFBundleIdentifier</key><string>local.downecho.app.Translation</string>
+    <key>CFBundleName</key><string>Translation</string>
+    <key>CFBundlePackageType</key><string>XPC!</string>
+    <key>LSMinimumSystemVersion</key><string>15.0</string>
+    <key>XPCService</key><dict>
+        <key>ServiceType</key><string>Application</string>
+        <key>RunLoopType</key><string>dispatch_main</string>
+    </dict>
+</dict></plist>

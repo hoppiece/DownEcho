@@ -33,6 +33,7 @@ final class InputLevels: ObservableObject {
 final class SessionStatistics: ObservableObject {
     @Published var elapsed = 0.0
     @Published var progress = 0.0
+    @Published var translationMemory: UInt64 = 0
     @Published var speed = Performance()
     @Published private(set) var memory = Performance.memory()
 
@@ -151,6 +152,7 @@ final class Studio: ObservableObject {
         }
     }
     private(set) var lines = [Line]()  // published via changes after each batch
+    lazy var translation = Translation(studio: self)
     private var index = TranscriptIndex()
     var sourceMarkers: Set<UUID> { index.markers }
     var characterCount: Int { index.characters }
@@ -362,6 +364,7 @@ final class Studio: ObservableObject {
 
     // Called only after the quit and save prompts have accepted termination.
     func shutdown() {
+        translation.disable()
         marker = UUID()
         for observer in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
         workspaceObservers.removeAll()
@@ -547,6 +550,7 @@ final class Studio: ObservableObject {
                     self.book = updatedBook
                     self.clips.append(clip)
                     self.lines.append(contentsOf: subtitles.rows)
+                    self.translation.submit(subtitles.rows, backfill: true)
                     self.statistics.elapsed = origin + duration
                     self.statistics.speed = Performance()
                     self.indexLines()
@@ -769,6 +773,7 @@ final class Studio: ObservableObject {
             }
             index.update(lines, batch: resolved, change: draftRows)
             changes.record(from: draftRows.changedFrom)
+            translation.submit(resolved, removed: draftRows.removed)
         case let .progress(fraction, seconds):
             statistics.progress = fraction
             statistics.elapsed = offset + seconds
@@ -803,7 +808,10 @@ final class Studio: ObservableObject {
         activity = nil
         pipeline = nil
         draftRows = DraftRows()
-        if !wantsInsertion { lines.removeAll { $0.preview } }
+        if !wantsInsertion {
+            translation.submit([], removed: lines.filter(\.preview).map(\.id))
+            lines.removeAll { $0.preview }
+        }
         if let url = mediaURL, !wasFile || (statistics.progress > 0 && !requestedStop) {
             let clip = MediaClip(id: marker, url: url, origin: offset, rows: lines)
             clips.append(clip)
@@ -864,6 +872,7 @@ final class Studio: ObservableObject {
             }
         }
         indexLines()
+        translation.submit(Array(lines[start..<(start + drafts.count)]))
         unsavedSessions.insert(first.session)
     }
 
@@ -931,6 +940,7 @@ final class Studio: ObservableObject {
         reviews.removeAll()
         showReviews = false
         lines = []
+        translation.reset()
         indexLines()
         book = SpeakerBook()
         statistics.speed = Performance()

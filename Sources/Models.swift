@@ -37,24 +37,31 @@ struct ModelFile: Equatable {
 
     // Never pass unverified files in Application Support to the native GGUF reader.
     func matches(_ url: URL) throws -> Bool {
+        try verifiedHandle(url) != nil
+    }
+
+    // Pass this same read-only descriptor to the translation service. Never
+    // reopen a pathname between verification and inference.
+    func verifiedHandle(_ url: URL) throws -> FileHandle? {
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard fd >= 0 else { return false }
+        guard fd >= 0 else { return nil }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer { try? file.close() }
         var info = stat()
-        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size == size else { return false }
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size == size else { return nil }
         var hash = CC_SHA256_CTX()
         CC_SHA256_Init(&hash)
         var count: Int64 = 0
         while let data = try file.read(upToCount: 1024 * 1024), !data.isEmpty {
             try Task.checkCancellation()
             count += Int64(data.count)
-            guard count <= size else { return false }
+            guard count <= size else { return nil }
             _ = data.withUnsafeBytes { CC_SHA256_Update(&hash, $0.baseAddress, CC_LONG(data.count)) }
         }
         var bytes = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
         CC_SHA256_Final(&bytes, &hash)
-        return count == size && bytes.map { String(format: "%02x", $0) }.joined() == digest
+        guard count == size, bytes.map({ String(format: "%02x", $0) }).joined() == digest else { return nil }
+        try file.seek(toOffset: 0)
+        return file
     }
 
     func install(_ temporary: URL, in directory: URL) throws {
@@ -92,6 +99,11 @@ struct ModelStore {
         let models = try ModelFile.manifest(String(contentsOf: manifest, encoding: .utf8))
         return try models.filter { try !$0.matches(directory.appendingPathComponent($0.name)) }
     }
+
+}
+
+struct ModelDownloader {
+    let directory: URL
 
     func download(_ models: [ModelFile], progress: @escaping @Sendable (Int64) -> Void) async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,

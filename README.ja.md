@@ -22,18 +22,24 @@ Apple Silicon 搭載 Mac、macOS 15 以降に対応します。[GitHub Releases]
 - **⌘ 2回押しでの音声入力**: 他のアプリの入力欄で同じ `⌘` キーを 2 回押すと、マイク音声を認識して貼り付けます（アクセシビリティ許可が必要）。元のクリップボード内容を退避・復元します。
 - **日英 UI**: アプリの表示言語と音声認識の対象言語を独立して切り替えられます。
 
+## リアルタイム翻訳（実験的）
+
+サイドバーの **翻訳（実験的）** をオンにすると、発話の下に訳文が表示されます。日英の自動切り替えのほか、翻訳先を日本語または英語に固定できます。途中訳は PLaMo 3 Translate 0.8B、確定訳は 2B で生成します。発話や話者の区切りが変わると訳も変わります。TXT・SRT・他アプリへの音声入力には原文を使います。
+
+翻訳は起動時にオフです。初めてオンにしたとき、または **設定 → 翻訳モデル** で、[PLaMo コミュニティライセンス](https://plamo.preferredai.jp/info/plamo-community-license-ja) を確認し、同意後に 2 モデル（計約 2.38 GB）を取得します。商用利用の条件は PFN の規約をご確認ください。
+
 ## ソースからビルド
 
-Apple Silicon 搭載 Mac、macOS 15 以降、Swift 6 を含む Xcode または Command Line Tools が必要です。
+Apple Silicon 搭載 Mac、macOS 15 以降と Swift 6 を含む Xcode または Command Line Tools が必要です。配布版と同じく、音声認識モデルを初回起動時に取得する構成をビルドするには、次を実行します。
 
 ```sh
-./build.sh
+git clone https://github.com/hoppiece/DownEcho.git
+cd DownEcho
+./build.sh distribution
 open .build/DownEcho.app
 ```
 
-初回ビルド時に `TranscribeCpp.xcframework`（`v0.6.0`）と約 2.4 GiB の GGUF モデルを取得し、[Dependencies.lock](Dependencies.lock) の SHA-256 を検証したうえで `DownEcho.app/Contents/Resources/Models/` に同梱します。ビルド後は完全にオフラインで動作します。
-
-デフォルトではアドホック署名を使用します。再ビルド時に macOS の権限許可を維持したい場合は `DOWNECHO_SIGN_IDENTITY` を指定してください（詳細は [CONTRIBUTING.md](CONTRIBUTING.md)）。
+音声認識・話者分離・発話検出のモデルを同梱する場合は、上のビルドコマンドを `./build.sh` に変更します。どちらの構成でも翻訳モデルは別途取得します。依存関係は [Dependencies.lock](Dependencies.lock) の SHA-256 で検証します。手元のビルドはデフォルトでアドホック署名です。[開発とテスト](CONTRIBUTING.md)
 
 ## 運用上の注意
 
@@ -45,9 +51,13 @@ open .build/DownEcho.app
 
 | コンポーネント | 役割 | 量子化 / 実行基盤 | ライセンス |
 | --- | --- | --- | --- |
+| [PLaMo 3 Translate 0.8B](https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF) / [2B](https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF) | 途中訳 / 確定訳 | `Q4_K_M` GGUF | [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-ja) |
+| [llama.cpp b13360](https://github.com/ggml-org/llama.cpp/releases/tag/b13360) | 翻訳用 XPC サービス | `llama.framework` | MIT |
 | [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)・[論文](https://arxiv.org/abs/2612.19230) | 音声認識（2B） | `Q8_0` GGUF | Apache-2.0 |
 | [NVIDIA Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization)・[論文](https://arxiv.org/abs/2611.12246) | 話者分離（最大 8 人/系統） | `BF16` GGUF | OpenMDW-1.1 |
 | [Silero VAD v6.2](https://github.com/snakers4/silero-vad/tree/v6.2) | 発話区間検出（32 ms） | `F32` GGUF | MIT |
 | [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) / `ggml` | Metal / CPU 推論 | `CTranscribe.framework` | MIT |
 
 DownEcho 本体のライセンスは [Apache-2.0](LICENSE) です。GGUF 変換元および同梱物のライセンスは [Resources/Licenses/Models.txt](Resources/Licenses/Models.txt)、パイプラインの内部設計は [docs/architecture.ja.md](docs/architecture.ja.md) を参照してください。
+
+Built with PLaMo

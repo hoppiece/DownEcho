@@ -1,11 +1,6 @@
 import Foundation
 import CTranscribe
 
-struct Problem: LocalizedError {
-    let errorDescription: String?
-    init(_ message: String) { errorDescription = message }
-}
-
 enum SpeechLanguage: String, CaseIterable {
     case auto, ja, en
     var title: String {

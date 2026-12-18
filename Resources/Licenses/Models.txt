@@ -16,3 +16,13 @@ Speaker diarization: NVIDIA Nemotron 3 Diarization, BF16 GGUF.
 https://huggingface.co/nvidia/Nemotron-3-Diarization
 https://huggingface.co/handy-computer/Nemotron-3-Diarization-gguf
 See LICENSE-nemotron.txt and NOTICE-nemotron.txt (OpenMDW 1.1).
+
+Built with PLaMo
+Optional PLaMo 3 Translate weights by Preferred Networks, Inc.
+The models are downloaded separately from PFN under the PLaMo Community License.
+https://plamo.preferredai.jp/info/plamo-community-license-en
+https://plamo.preferredai.jp/info/plamo-community-license-ja
+Draft: https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/tree/437115d67f543bcf630eac1cdc0735f8cdee4b2e
+Final: https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF/tree/784723518cc5a92bdca184a79b4b9934c9543b2d
+llama.cpp b13360 (MIT): https://github.com/ggml-org/llama.cpp/releases/tag/b13360
+See LICENSE-llama.txt.

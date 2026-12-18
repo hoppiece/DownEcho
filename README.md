@@ -22,18 +22,24 @@ On first launch, choose **Download** to fetch three models from Hugging Face (2.
 - **Double-⌘ dictation**: Double-tap the same `⌘` key in another app's text field to dictate from the microphone. Requires Accessibility access and pastes via a temporary pasteboard lease that restores prior contents.
 - **Bilingual UI**: English and Japanese interface, configured independently of the speech recognition language.
 
+## Live translation (experimental)
+
+Turn on **Translate (Beta)** in the sidebar. Each translation appears below the original text. Choose automatic switching between Japanese and English or a fixed output language. PLaMo 3 Translate 0.8B produces drafts and 2B translates the final cues. Wording can change as speech and speaker boundaries settle. TXT, SRT and dictation into other apps retain the source text.
+
+Translation starts off. The first time you enable it, or under **Settings → Translation Models**, review the [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en). The two models (2.38 GB total) download only after you agree. Check PFN’s terms for commercial use.
+
 ## Build from source
 
-Requires Apple silicon, macOS 15 or later, and Xcode or Command Line Tools with Swift 6.
+Use an Apple silicon Mac running macOS 15 or later with Xcode or Command Line Tools including Swift 6. To build the first-launch download variant used for releases, run
 
 ```sh
-./build.sh
+git clone https://github.com/hoppiece/DownEcho.git
+cd DownEcho
+./build.sh distribution
 open .build/DownEcho.app
 ```
 
-The first build downloads `TranscribeCpp.xcframework` (`v0.6.0`) and ~2.4 GiB of GGUF weights, verifies their [pinned SHA-256 digests](Dependencies.lock), and embeds them into `DownEcho.app/Contents/Resources/Models/`. Once built, the app runs completely offline.
-
-Builds are ad hoc signed by default; set `DOWNECHO_SIGN_IDENTITY` to keep macOS permission grants across rebuilds (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+To bundle the ASR, diarization and VAD weights, replace the build command with `./build.sh`. Translation weights are separate in both variants. The build verifies the SHA-256 digests in [Dependencies.lock](Dependencies.lock) and signs locally with an ad hoc identity by default. See [Contributing](CONTRIBUTING.md) for tests and local signing.
 
 ## Usage notes
 
@@ -45,9 +51,13 @@ Builds are ad hoc signed by default; set `DOWNECHO_SIGN_IDENTITY` to keep macOS 
 
 | Component | Role | Quantization / Runtime | License |
 | --- | --- | --- | --- |
+| [PLaMo 3 Translate 0.8B](https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF) / [2B](https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF) | Draft / final translation | `Q4_K_M` GGUF | [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en) |
+| [llama.cpp b13360](https://github.com/ggml-org/llama.cpp/releases/tag/b13360) | Translation XPC service | `llama.framework` | MIT |
 | [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) · [paper](https://arxiv.org/abs/2612.19230) | Speech recognition (2B) | `Q8_0` GGUF | Apache-2.0 |
 | [NVIDIA Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) · [paper](https://arxiv.org/abs/2611.12246) | Speaker diarization (≤ 8 speakers/track) | `BF16` GGUF | OpenMDW-1.1 |
 | [Silero VAD v6.2](https://github.com/snakers4/silero-vad/tree/v6.2) | Frame-level VAD (32 ms) | `F32` GGUF | MIT |
 | [transcribe.cpp v0.6.0](https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0) & `ggml` | Metal / CPU inference | `CTranscribe.framework` | MIT |
 
 DownEcho is licensed under [Apache-2.0](LICENSE). See [Resources/Licenses/Models.txt](Resources/Licenses/Models.txt) for GGUF conversions and bundled third-party notices, and [docs/architecture.md](docs/architecture.md) for pipeline internals.
+
+Built with PLaMo
