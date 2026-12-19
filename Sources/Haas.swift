@@ -3,7 +3,7 @@ import class HaasCoreML.HaasTranscriber
 
 enum ASRModel: String, CaseIterable {
     case cohere, haas
-    var title: String { self == .haas ? "Haas-ja-v1.5" : "Cohere 2" }
+    var title: String { self == .haas ? "Haas-ja 1.5 β" : "Cohere 2" }
     func language(_ preferred: SpeechLanguage) -> SpeechLanguage { self == .haas ? .ja : preferred }
 }
 

@@ -113,6 +113,11 @@ jobs:
           ZIP を展開して **DownEcho.app** を「アプリケーション」に移動してください。
           Developer ID で署名し、Apple の公証を受けています。初回に確認後、Hugging Face から約 2.55 GB のモデルを取得します。文字起こしはオフラインで動作します。
 
+          **Japanese ASR beta · 日本語音声認識の試験版**
+          Cohere 2 remains the default. While stopped, choose **Model → Haas-ja 1.5 β** in the sidebar to try [Haas-ja-v1.5](https://huggingface.co/third-intelligence/Haas-ja-v1.5) for Japanese only. The optional download is about 1.30 GB. Use Cohere 2 for mixed Japanese and English.
+
+          既定は引き続き Cohere 2 です。停止中にサイドバーの **モデル → Haas-ja 1.5 β** を選ぶと、日本語専用の試験版を追加できます（約 1.30 GB）。英語が混じる場合は Cohere 2 をお使いください。
+
           **Built with PLaMo**
           Optional English ↔ Japanese translation uses PLaMo 3 Translate (0.8B drafts and 2B finals). Only downloaded after accepting [PFN’s terms](https://plamo.preferredai.jp/info/plamo-community-license-en).
           日英のリアルタイム翻訳を使うには、サイドバーの「翻訳」をオンにして[利用条件](https://plamo.preferredai.jp/info/plamo-community-license-ja)をご確認ください。追加のモデルは約2.38 GBです。

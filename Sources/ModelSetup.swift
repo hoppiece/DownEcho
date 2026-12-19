@@ -110,7 +110,7 @@ struct HaasSetup: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Haas-ja-v1.5").font(.headline)
-            Text(L("Haas は日本語専用です。日英混在の音声には Cohere 2 を使います。"))
+            Text(L("Haas は日本語専用の試験版です。英語が混じる場合は Cohere 2 をお使いください。"))
                 .fixedSize(horizontal: false, vertical: true)
             if let problem {
                 Text(problem).foregroundStyle(.secondary).textSelection(.enabled)
