@@ -89,3 +89,77 @@ struct ModelSetup: View {
         checkID = UUID()
     }
 }
+
+struct HaasSetupRequest: Identifiable {
+    let id = UUID()
+    let files: [ModelFile]
+}
+
+struct HaasSetup: View {
+    @ObservedObject var studio: Studio
+    let request: HaasSetupRequest
+    @State private var transfer: UUID?
+    @State private var bytes: Int64 = 0
+    @State private var total: Int64 = 0
+    @State private var problem: String?
+
+    private func size(_ value: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: value, countStyle: .file)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Haas-ja-v1.5").font(.headline)
+            Text(L("Haas は日本語専用の試験版です。英語が混じる場合は Cohere 2 をお使いください。"))
+                .fixedSize(horizontal: false, vertical: true)
+            if let problem {
+                Text(problem).foregroundStyle(.secondary).textSelection(.enabled)
+            } else if transfer != nil {
+                ProgressView(value: Double(bytes), total: Double(max(1, total)))
+                Text("\(size(bytes)) / \(size(total))").monospacedDigit().foregroundStyle(.secondary)
+            } else {
+                Text(L("Hugging Face から %@ をダウンロードします。以後はオフラインで文字起こしできます。",
+                       size(request.files.reduce(0) { $0 + $1.size })))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Link("Third Intelligence · Apache 2.0", destination: URL(string: "https://huggingface.co/third-intelligence/Haas-ja-v1.5-CoreML")!)
+                    .font(.callout)
+                Spacer()
+                Button(L("キャンセル")) {
+                    transfer = nil
+                    studio.haasSetup = nil
+                }.keyboardShortcut(.cancelAction)
+                if transfer == nil {
+                    Button(problem == nil ? L("ダウンロード") : L("再試行")) {
+                        bytes = 0
+                        problem = nil
+                        transfer = UUID()
+                    }.keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+        .padding(20).frame(width: 430)
+        .task(id: transfer) {
+            guard let id = transfer else { return }
+            do {
+                let pending = try await HaasModels.prepareDownload()
+                try Task.checkCancellation()
+                total = pending.reduce(0) { $0 + $1.size }
+                try await ModelDownloader(directory: HaasModels.directory).download(pending) { count in
+                    Task { @MainActor in
+                        if transfer == id { bytes = max(bytes, count) }
+                    }
+                }
+                try Task.checkCancellation()
+                guard transfer == id, studio.haasSetup?.id == request.id else { return }
+                studio.haasSetup = nil
+                studio.selectASR(.haas)
+            } catch {
+                guard !Task.isCancelled, transfer == id else { return }
+                problem = L("ダウンロードできませんでした。%@", error.localizedDescription)
+                transfer = nil
+            }
+        }
+    }
+}

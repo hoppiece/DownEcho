@@ -341,3 +341,9 @@
 "マイクと再生元を1つずつ使うときに、認識用のマイク音声から再生音を引きます。" = "Remove playback from microphone input for recognition when using a mic and one playback source.";
 "マイクの雑音を抑える" = "Reduce microphone noise";
 "一定の雑音や持続する高い音を抑えます。録音ファイルは変わりません。" = "Reduce steady noise and sustained high tones. Saved audio is unchanged.";
+"モデル" = "Model";
+"Haas は日本語専用の試験版です。英語が混じる場合は Cohere 2 をお使いください。" = "Haas is a Japanese-only beta. Use Cohere 2 for speech that includes English.";
+"Haas のモデルフォルダを確認してください。" = "Check the Haas model folder.";
+"Haas のモデルを再ダウンロードしてください。" = "Download the Haas model again.";
+"Haas を読み込めないため Cohere 2 に戻しました。%@" = "Could not load Haas. Switched back to Cohere 2. %@";
+"%@ を読み込み中…" = "Loading %@…";

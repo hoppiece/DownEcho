@@ -46,7 +46,7 @@ struct TranslationSwitch: View {
 
 enum ModelSheetSize {
     static let width: CGFloat = 544
-    static let height: CGFloat = 365
+    static let height: CGFloat = 400
 }
 
 struct TranslationSetup: View {

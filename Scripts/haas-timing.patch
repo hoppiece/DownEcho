@@ -1,0 +1,131 @@
+--- a/Decoder.swift
++++ b/Decoder.swift
+@@ -243,6 +243,8 @@
+     private var memory: [[Float]]
+     private var predProj: [Float]
+     private var boostState = BoostingTree.root
++    // DownEcho: preserve the TDT emission clock for speaker alignment.
++    private(set) var emissionFrames: [Int] = []
+     private var timeJump = 0
+
+     // Preallocated scratch (zero per-token allocations)
+@@ -565,6 +567,7 @@
+                 t += duration
+             }
+             if token == blank { break }
++            emissionFrames.append(labelTime)
+             labels.append(token)
+             repeats = lastTime == labelTime ? repeats + 1 : 1
+             lastTime = labelTime
+--- a/Encoder.swift
++++ b/Encoder.swift
+@@ -34,6 +34,9 @@
+     }
+
+     func window(forFrames frames: Int) throws -> Int {
++        // DownEcho warms one masked window covering the VAD limit. Reuse
++        // it for shorter turns instead of retaining a model per input shape.
++        if let loaded = windows.keys.filter({ $0 >= frames }).min() { return loaded }
+         guard let window = config.windows.first(where: { $0 >= frames }) else {
+             throw HaasError.invalidInput("\(frames) mel frames exceed the longest window, \(longestWindow)")
+         }
+--- a/HaasTranscriber.swift
++++ b/HaasTranscriber.swift
+@@ -74,11 +74,13 @@
+     /// Loads a model directory. The encoder runs on `computeUnits`; the decoder on the CPU;
+     /// the speaker network (`voiceprint(enrollment:)`) on the GPU.
+     /// Encoder windows are loaded when first needed; see `prepare()`.
+-    public static func load(directory: URL, computeUnits: MLComputeUnits = .all) async throws -> HaasTranscriber {
++    public static func load(directory: URL, computeUnits: MLComputeUnits = .all,
++                            cacheRevision: String = "", rebuild: Bool = false) async throws -> HaasTranscriber {
+         let config = try ModelConfig.load(from: directory)
+         let frontend = try MelFrontend(directory: directory, config: config.mel)
+         let tokenizer = try Tokenizer(directory: directory, punctuation: config.punctuation)
+-        let encoderURL = try await ModelStore.compiledModel(named: "encoder", in: directory)
++        let encoderURL = try await ModelStore.compiledModel(named: "encoder", in: directory,
++                                                              cacheRevision: cacheRevision, rebuild: rebuild)
+         let decoder = try Decoder.load(directory: directory, config: config)
+         let encoder = Encoder(url: encoderURL, config: config, computeUnits: computeUnits)
+         return HaasTranscriber(
+@@ -186,8 +188,11 @@
+     ///   - speakerEmbedding: the target speaker's voiceprint (models with speaker
+     ///     conditioning). It must be unit length (within `voiceprintUnitTolerance`) and is
+     ///     used as given; anything else is refused, as haas_asr does.
++    // DownEcho: optionally report token groups with clip-relative millisecond
++    // boundaries for plain (unboosted) recognition. Preserve the original text.
+     public func transcribe(
+-        _ audio: [Float], mode: String? = nil, speakerEmbedding: [Float]? = nil, vocabulary: Vocabulary? = nil
++        _ audio: [Float], mode: String? = nil, speakerEmbedding: [Float]? = nil, vocabulary: Vocabulary? = nil,
++        onEmission: ((String, Int, Int) -> Void)? = nil
+     ) async throws -> String {
+         let modeIndex = try index(of: mode)
+         let speaker = try speakerEmbedding.map { try checkVoiceprint($0, dimension: config.speakerEmbeddingDim) }
+@@ -204,7 +209,26 @@
+             let encoded = try await encoder.encode(mel: mel.values, frames: mel.frames, speaker: speaker)
+             timings.encoder += seconds(since: start)
+             start = ContinuousClock.now
+-            let labels = decoder.decode(projected: encoded.projected, frames: encoded.frames, mode: modeIndex)
++            let session = decoder.makeSession(mode: modeIndex)
++            var labels = [Int]()
++            session.decodeChunk(projected: encoded.projected, frameOffset: 0, frames: encoded.frames, labels: &labels)
++            if let onEmission, boost == nil {
++                let step = config.mel.hop * config.subsampling
++                let frames = session.emissionFrames
++                var first = 0
++                for i in labels.indices {
++                    if i + 1 < labels.count && frames[i] == frames[i + 1] { continue }
++                    let text = tokenizer.text(Array(labels[first...i]))
++                    // A UTF-8 byte sequence may span multiple emissions.
++                    if text.hasSuffix("�") && i + 1 < labels.count { continue }
++                    let start = range.lowerBound + frames[first] * step
++                    let end = min(range.upperBound, range.lowerBound + (frames[i] + 1) * step)
++                    if !text.isEmpty && start < end {
++                        onEmission(text, start * 1000 / config.sampleRate, end * 1000 / config.sampleRate)
++                    }
++                    first = i + 1
++                }
++            }
+             if let boost, let vocabulary {
+                 let boosted = decoder.decode(
+                     projected: encoded.projected, frames: encoded.frames, mode: modeIndex, boost: boost)
+--- a/ModelStore.swift
++++ b/ModelStore.swift
+@@ -1,5 +1,5 @@
+ import CoreML
+-import CryptoKit
++import CommonCrypto
+ import Foundation
+
+ /// Finds a model directory's compiled Core ML models.
+@@ -13,21 +13,25 @@
+     /// The file in each cache entry that records the package it was compiled from.
+     static let sourceFile = "source"
+
+-    static func compiledModel(named name: String, in directory: URL) async throws -> URL {
++    static func compiledModel(named name: String, in directory: URL,
++                              cacheRevision: String = "", rebuild: Bool = false) async throws -> URL {
+         let fm = FileManager.default
+-        let compiled = directory.appendingPathComponent("\(name).mlmodelc")
+-        if fm.fileExists(atPath: compiled.path) { return compiled }
++        // DownEcho only accepts the verified package, never a sibling compiled model.
+         let package = directory.appendingPathComponent("\(name).mlpackage")
+         guard fm.fileExists(atPath: package.path) else {
+             throw HaasError.missingFile("\(name).mlmodelc or \(name).mlpackage in \(directory.path)")
+         }
+         let root = try fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+-            .appendingPathComponent("HaasCoreML", isDirectory: true)
++            .appendingPathComponent("DownEcho/HaasCoreML", isDirectory: true)
+         let stamp = sourceStamp(of: package)
+-        let key = SHA256.hash(data: Data(stamp.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
++        // DownEcho: use CommonCrypto to support standalone Command Line Tools.
++        var hash = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH))
++        let identity = cacheRevision + "|" + stamp
++        _ = identity.withCString { CC_SHA256($0, CC_LONG(identity.utf8.count), &hash) }
++        let key = hash.prefix(12).map { String(format: "%02x", $0) }.joined()
+         let entry = root.appendingPathComponent(key, isDirectory: true)
+         let cached = entry.appendingPathComponent("\(name).mlmodelc")
+-        if fm.fileExists(atPath: cached.path) { return cached }
++        if !rebuild && fm.fileExists(atPath: cached.path) { return cached }
+         removeStaleEntries(in: root)
+         do {
+             try fm.createDirectory(at: entry, withIntermediateDirectories: true)

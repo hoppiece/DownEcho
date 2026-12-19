@@ -134,13 +134,28 @@ struct Sidebar: View {
                 .disabled(!studio.canChangeInput)
                 Section(L("文字起こし")) {
                     VStack(spacing: 12) {
-                        Picker(L("音声言語"), selection: $studio.language) {
+                        Picker(L("モデル"), selection: Binding(
+                            get: { studio.loadingASR ?? studio.asr }, set: { studio.selectASR($0) }
+                        )) {
+                            ForEach(ASRModel.allCases, id: \.self) { model in
+                                Text(model.title).tag(model)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .disabled(studio.busy || !studio.readyForASR)
+                        .help(L("Haas は日本語専用の試験版です。英語が混じる場合は Cohere 2 をお使いください。"))
+                        .accessibilityLabel(L("音声認識モデル"))
+                        Picker(L("音声言語"), selection: Binding(
+                            get: { (studio.loadingASR ?? studio.asr).language(studio.language) },
+                            set: { studio.language = $0 }
+                        )) {
                             ForEach(SpeechLanguage.allCases, id: \.self) { lang in
                                 Text(lang.title).tag(lang)
                             }
                         }.pickerStyle(.menu).accessibilityLabel(L("音声言語"))
-                            .disabled(!studio.canAdjustRecognition)
-                            .help(studio.busy ? L("次の発話から反映") : L("音声言語"))
+                            .disabled(studio.asr == .haas || studio.switchingASR || !studio.canAdjustRecognition)
+                            .help(studio.asr == .haas ? L("Haas は日本語専用の試験版です。英語が混じる場合は Cohere 2 をお使いください。") :
+                                    (studio.busy ? L("次の発話から反映") : L("音声言語")))
                         Toggle(L("話者分離"), isOn: $studio.diarize)
                             .toggleStyle(.switch).controlSize(.small)
                             .disabled(!studio.canAdjustSpeakers)
@@ -348,6 +363,11 @@ private struct ModelDetails: View {
                         Text(L("音声認識"))
                         Text("Cohere Transcribe 2 (2B)")
                         license("Apache 2.0", "Licenses/LICENSE-Apache-2.txt")
+                    }
+                    GridRow {
+                        Text(L("音声認識"))
+                        Text("Haas-ja-v1.5")
+                        license("Apache 2.0", "Licenses/LICENSE-haas.txt")
                     }
                     GridRow {
                         Text(L("発話検出"))

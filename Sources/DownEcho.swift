@@ -113,6 +113,8 @@ private struct RecorderBar: View {
                 ProgressView(value: statistics.progress).frame(width: 76).accessibilityLabel(L("読み込み"))
             } else if studio.phase == .live {
                 Meters(studio: studio, levels: studio.levels)
+            } else if let message = studio.loadingMessage {
+                ProgressView(message).controlSize(.small)
             } else if !studio.canToggle {
                 ProgressView().controlSize(.small)
             }
@@ -156,7 +158,7 @@ private struct EmptyDocument: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            if !studio.busy {
+            if !studio.busy && studio.readyForASR {
                 Button { studio.openFile() } label: {
                     VStack(spacing: 10) {
                         Image(systemName: "tray.and.arrow.down")
@@ -209,7 +211,7 @@ struct MainView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(nsColor: .textBackgroundColor))
                 .overlay {
-                    if targeted && !studio.busy {
+                    if targeted && !studio.busy && studio.readyForASR {
                         Rectangle().strokeBorder(.tint, lineWidth: 2).allowsHitTesting(false)
                     }
                 }
@@ -253,7 +255,7 @@ struct MainView: View {
                     Button(L("新規"), systemImage: "square.and.pencil") { studio.showReset = true }
                         .help(L("新規作成（⌘N）")).disabled(!studio.canReset)
                     Button(L("開く"), systemImage: "folder") { studio.openFile() }
-                        .help(L("音声と字幕を開く（⌘O）")).disabled(studio.busy)
+                        .help(L("音声と字幕を開く（⌘O）")).disabled(!studio.readyForASR || studio.busy)
                     Button(L("全文をコピー"), systemImage: "doc.on.doc") { studio.copy() }
                         .disabled(!studio.hasContent).help(L("全文をコピー"))
                     Menu {
@@ -271,6 +273,7 @@ struct MainView: View {
             studio.launch()
         }
         .onDisappear { studio.windowClosed() }
+        .sheet(item: $studio.haasSetup) { HaasSetup(studio: studio, request: $0) }
         .sheet(item: $studio.inspecting) { review in
             RecognitionReview(studio: studio, item: review)
         }
@@ -296,6 +299,12 @@ struct MainView: View {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if studio.switchingASR {
+            // Re-enter the normal save flow once the loader (including any
+            // fallback) finishes. Keep the main run loop responsive meanwhile.
+            studio.whenIdle = { NSApp.terminate(nil) }
+            return .terminateCancel
+        }
         if studio.busy {
             let alert = NSAlert()
             let stoppable = studio.canToggle || studio.phase == .starting
@@ -343,7 +352,7 @@ private struct DocumentCommands: Commands {
             }
                 .keyboardShortcut("n").disabled(!studio.canReset)
             Button(L("音声と字幕を開く…")) { studio.openFile() }
-                .keyboardShortcut("o").disabled(!studio.modelsReady || studio.busy)
+                .keyboardShortcut("o").disabled(!studio.readyForASR || studio.busy)
             Button(studio.singleClip ? L("この音声の字幕を保存…") : L("テキストを保存…")) { studio.saveDocument() }
                 .keyboardShortcut("s").disabled(!studio.hasContent)
             if studio.singleClip {
@@ -357,7 +366,7 @@ private struct DocumentCommands: Commands {
         }
         CommandMenu(L("音声")) {
             Button(studio.phase == .live ? L("文字起こしを停止") : L("文字起こしを開始")) { studio.toggle() }
-                .disabled(!studio.modelsReady || (studio.busy && studio.phase != .live))
+                .disabled(!studio.readyForASR || (studio.busy && studio.phase != .live))
             if !studio.recentDictation.isEmpty {
                 Button(L("直前の音声入力をコピー")) { studio.copy(studio.recentDictation) }
                 Button(L("直前の音声入力を消去")) { studio.forgetDictation() }

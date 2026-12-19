@@ -14,6 +14,7 @@ On first launch, choose **Download** to fetch the three speech models from Huggi
 
 ## Usage
 
+- **Speech recognition** — Choose **Model** in the sidebar while stopped. Use **Cohere 2** (default) for mixed Japanese and English. To try the Japanese-only beta, select **Haas-ja 1.5 β** and confirm the one-time download (about 1.30 GB).
 - **Meetings and videos** — Choose an input in the sidebar, then press **Start** or `⌃⌥Space`. You can select individual apps for Mac audio. Muting a call does not mute DownEcho’s microphone.
 - **Recording and replay** — Enable **Save audio** before capture to save a mono WAV. Open the audio and exported SRT together with `⌘O` to replay a passage from its subtitle without running recognition again.
 - **Dictation** — In another app’s text field, double-tap the same `⌘` key to start or stop microphone dictation. This requires Accessibility access.
@@ -37,7 +38,7 @@ cd DownEcho
 open .build/DownEcho.app
 ```
 
-Run `./build.sh` to bundle speech models instead. Both variants download translation models separately. The script verifies SHA-256 digests against [Dependencies.lock](Dependencies.lock). Rebuilding with the default ad hoc signature can invalidate macOS permission grants. See [Contributing](CONTRIBUTING.md) for signing and tests.
+Run `./build.sh` to bundle speech models instead. Both variants download Haas and translation models separately. The script verifies SHA-256 digests against [Dependencies.lock](Dependencies.lock). Rebuilding with the default ad hoc signature can invalidate macOS permission grants. See [Contributing](CONTRIBUTING.md) for signing and tests.
 
 ## Permissions and privacy
 
@@ -48,6 +49,7 @@ macOS requests Microphone or System Audio Recording access according to your inp
 | Component | Role | Quantization / Runtime | License |
 | --- | --- | --- | --- |
 | [Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) · [paper](https://arxiv.org/abs/2612.19230) | Speech recognition (2B) | `Q8_0` GGUF | Apache-2.0 |
+| [Haas-ja-v1.5](https://huggingface.co/third-intelligence/Haas-ja-v1.5) · [Haas-ASR](https://github.com/third-intelligence/Haas-ASR/tree/main/ondevice/coreml) | Japanese ASR (beta) | [FP16 Core ML](https://huggingface.co/third-intelligence/Haas-ja-v1.5-CoreML) | Apache-2.0 |
 | [NVIDIA Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) · [paper](https://arxiv.org/abs/2611.12246) | Speaker diarization (≤ 8 speakers/track) | `BF16` GGUF | OpenMDW-1.1 |
 | [Silero VAD v6.2](https://github.com/snakers4/silero-vad/tree/v6.2) | Frame-level VAD (32 ms) | `F32` GGUF | MIT |
 | [PLaMo 3 Translate 0.8B](https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF) / [2B](https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF) | Draft / final translation | `Q4_K_M` GGUF | [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en) |

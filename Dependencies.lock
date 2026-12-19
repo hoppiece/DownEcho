@@ -5,3 +5,4 @@ model cohere-transcribe-2.0-Q8_0.gguf 5541edf296d1c2eac72aa299d653ad750dc1161c89
 model silero-vad-v6.2-F32.gguf 0d871a800c420fdd5d1b17a3aea4296d1c39608f0ff4a9295eb76457eb1c88e6 https://huggingface.co/handy-computer/silero-vad-v6.2-gguf/resolve/a9b2d61c20ae4ddf3644edb34969e8185a485448/silero-vad-v6.2-F32.gguf 1241056
 translation-runtime llama-b13360-xcframework.zip de917afffbcc0d826ebd49b0dd98c46dd5395fbcfda13f0d1d3b42fd2c1e4980 https://github.com/ggml-org/llama.cpp/releases/download/b13360/llama-b13360-xcframework.zip
 audio-runtime speexdsp-1.2.1.tar.gz d17ca363654556a4ff1d02cc13d9eb1fc5a8642c90b40bd54ce266c3807b91a7 https://github.com/xiph/speexdsp/archive/refs/tags/SpeexDSP-1.2.1.tar.gz
+haas-runtime haas-b4c7a4f.tar.gz 1bf19713739a8ddee116e98d1019f63f0a085e6297386c40e525d84e66e89485 https://codeload.github.com/third-intelligence/Haas-ASR/tar.gz/b4c7a4febb51c91ca8ec9d11e1851ae61022866c

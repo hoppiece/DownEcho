@@ -8,7 +8,9 @@ DownEcho converts each microphone or playback input to a separate 16 kHz mono st
 
 ![Two drafts and a final pass over one utterance. Cohere starts at the beginning each time. Nemotron continues from the previous boundary.](images/streaming-en.png)
 
-**Cohere Transcribe 2** decodes each growing utterance from the beginning. Later words can change earlier spelling and punctuation. The [inference queue](../Sources/Pipeline.swift) retains only the latest pending draft per input and gives final passes priority.
+**Cohere Transcribe 2** and **Haas-ja-v1.5** decode each growing utterance from the beginning. Later words can change earlier spelling and punctuation. The [inference queue](../Sources/Pipeline.swift) retains only the latest pending draft per input and gives final passes priority.
+
+For Japanese, [Haas](../Sources/Haas.swift) runs offline Core ML recognition on each utterance. Core ML retains weights per input shape. DownEcho loads one window large enough for the longest segment and masks the padding on shorter turns. Filler reduction switches the decoder from `verbatim` to `intended` mode.
 
 **Nemotron 3 Diarization** maintains speaker state per input. Repeating a prefix would count the same voice several times. During live capture the diarizer receives new samples once. DownEcho holds back the tail that could move into the next utterance until the boundary is known.
 
@@ -20,7 +22,7 @@ The [microphone processor](../Sources/MicrophoneProcessing.swift) passes the res
 
 ## Speaker boundaries and missing words
 
-[Speaker alignment](../Sources/Speakers.swift) combines Cohere word times with Nemotron activity intervals. A Viterbi pass assigns a sequence of labels across the utterance. Switching mid-clause costs more than switching after a pause or full stop. This reduces fragmented words but can absorb short acknowledgments into a longer turn. A mixed track can receive a joint speaker label during overlap, but it still yields one transcript.
+[Speaker alignment](../Sources/Speakers.swift) combines Nemotron activity intervals with Cohere word times or Haas token emission times (80 ms frames). A Viterbi pass assigns a sequence of labels across the utterance. Switching mid-clause costs more than switching after a pause or full stop. This reduces fragmented words but can absorb short acknowledgments into a longer turn. A mixed track can receive a joint speaker label during overlap, but it still yields one transcript.
 
 If a phrase persists across drafts and disappears on the final pass, the [decoder](../Sources/Engine.swift) can change the boundaries and retry shorter intervals. The earlier drafts guide the retry and the comparison of candidates. Their text is never spliced into the final transcript.
 
