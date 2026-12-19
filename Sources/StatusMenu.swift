@@ -18,7 +18,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(refresh),
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         subscription = Publishers.CombineLatest4(studio.$phase, studio.$recording, studio.$error, studio.$interfaceLanguage)
-            .combineLatest(studio.$statusVisibility)
+            .combineLatest(studio.$statusVisibility, studio.$loadingASR)
             .receive(on: RunLoop.main).sink { [weak self] _ in self?.refresh() }
         refresh()
     }
@@ -42,7 +42,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             item = status
         }
         guard let button = item?.button else { return }
-        let title = recording ? L("録音中") : (studio.error != nil ? L("DownEcho を確認") : studio.phase.title)
+        let title = studio.loadingMessage ?? (recording ? L("録音中") : (studio.error != nil ? L("DownEcho を確認") : studio.phase.title))
         button.toolTip = title
         button.setAccessibilityLabel("DownEcho · " + title)
         guard studio.busy else {
@@ -91,7 +91,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             option.isEnabled = enabled && action != nil
         }
         let source = studio.wantsInsertion ? L("マイク入力") : studio.source.title
-        add(source + "  ·  " + (recording ? L("録音中") : studio.phase.title))
+        add(studio.loadingMessage ?? (source + "  ·  " + (recording ? L("録音中") : studio.phase.title)))
         add(studio.busy ? L("停止") : L("文字起こしを開始"), #selector(toggle), enabled: studio.canToggle)
         add(L("DownEcho を表示"), #selector(show))
         add(L("全文をコピー"), #selector(copyAll), enabled: studio.hasContent)

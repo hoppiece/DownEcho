@@ -69,6 +69,7 @@ final class Studio: ObservableObject {
     @Published private(set) var asr = ASRModel(rawValue: UserDefaults.standard.string(forKey: "asrModel") ?? "") ?? .cohere
     @Published private(set) var loadingASR: ASRModel?
     var switchingASR: Bool { loadingASR != nil }
+    var loadingMessage: String? { loadingASR.map { L("%@ を読み込み中…", $0.title) } }
     @Published var haasSetup: HaasSetupRequest?
     var recognitionLanguage: SpeechLanguage { asr.language(language) }
     @Published var language = SpeechLanguage(rawValue: UserDefaults.standard.string(forKey: "speechLanguage") ?? "") ?? .auto {
@@ -162,12 +163,13 @@ final class Studio: ObservableObject {
     }
     var whenIdle: (() -> Void)?
     @Published private(set) var phase = Phase.idle {
-        didSet {
-            if phase == .idle, let action = whenIdle {
-                whenIdle = nil
-                DispatchQueue.main.async { action() }
-            }
-        }
+        didSet { resumeWhenIdle() }
+    }
+
+    private func resumeWhenIdle() {
+        guard phase == .idle, !switchingASR, let action = whenIdle else { return }
+        whenIdle = nil
+        DispatchQueue.main.async { action() }
     }
     private(set) var lines = [Line]()  // published via changes after each batch
     lazy var translation = Translation(studio: self)
@@ -368,6 +370,7 @@ final class Studio: ObservableObject {
                     UserDefaults.standard.set(choice.rawValue, forKey: "asrModel")
                     self.backend = info.hasPrefix("MTL") ? "Metal" : info
                     self.loadingASR = nil
+                    self.resumeWhenIdle()
                 }
             } catch {
                 let missing = error as? HaasModels.Incomplete
@@ -377,12 +380,13 @@ final class Studio: ObservableObject {
                     if startup && choice == .haas {
                         self.selectASR(.cohere)
                         self.error = L("Haas を読み込めないため Cohere 2 に戻しました。%@", message)
-                    } else if let missing {
+                    } else if let missing, self.whenIdle == nil {
                         self.haasSetup = HaasSetupRequest(files: missing.files)
                     } else {
                         self.error = message
                         if startup { self.backend = "—" }
                     }
+                    self.resumeWhenIdle()
                 }
             }
         }
@@ -427,6 +431,7 @@ final class Studio: ObservableObject {
     }
 
     func toggle() {
+        if let loadingMessage { hud.show(loadingMessage, temporary: true); return }
         guard canToggle else { return }
         if busy { stop(); return }
         guard canStart else { return }
@@ -451,6 +456,7 @@ final class Studio: ObservableObject {
     // sessions must never be stopped by pressing Command in an editor.
     private func doubleCommand() {
         guard insertion != .off else { return }
+        if let loadingMessage { hud.show(loadingMessage, temporary: true); return }
         if wantsInsertion {
             if phase == .live || phase == .starting { stop() }
         } else if !busy && canStart {
@@ -666,12 +672,20 @@ final class Studio: ObservableObject {
                 }
                 prepared = (ticket, run)
                 DispatchQueue.main.async {
+                    // A cancelled start can be followed immediately by a long
+                    // Core ML load. Never wait for that load from the UI thread.
+                    guard self.marker == ticket else {
+                        self.loader.async {
+                            if self.prepared?.ticket == ticket { self.prepared = nil }
+                        }
+                        return
+                    }
                     let ready: Pipeline? = self.loader.sync {
                         guard self.prepared?.ticket == ticket else { return nil }
                         defer { self.prepared = nil }
                         return self.prepared?.run
                     }
-                    if self.marker == ticket, let ready { self.run(ready, file: file) }
+                    if let ready { self.run(ready, file: file) }
                 }
             } catch {
                 let message = error.localizedDescription

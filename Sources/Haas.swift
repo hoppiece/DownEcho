@@ -1,5 +1,6 @@
 import Foundation
 import class HaasCoreML.HaasTranscriber
+import enum HaasCoreML.HaasError
 
 enum ASRModel: String, CaseIterable {
     case cohere, haas
@@ -14,6 +15,7 @@ enum HaasModels {
         var errorDescription: String? { L("Haas のモデルを再ダウンロードしてください。") }
     }
 
+    static let revision = "d94a9ea278fe0b23d2e4fcc3c4d5e11d547ee061"
     static let folder = "Haas-ja-v1.5-fp16"
     static let directory = URL.applicationSupportDirectory.appendingPathComponent("DownEcho/" + folder, isDirectory: true)
     static let files = [
@@ -38,7 +40,6 @@ enum HaasModels {
     ]
 
     private static func file(_ path: String, _ size: Int64, _ digest: String) -> ModelFile {
-        let revision = "d94a9ea278fe0b23d2e4fcc3c4d5e11d547ee061"
         let url = URL(string: "https://huggingface.co/third-intelligence/Haas-ja-v1.5-CoreML/resolve/\(revision)/\(folder)/\(path)")!
         return ModelFile(name: path, digest: digest, source: url, size: size)
     }
@@ -79,6 +80,7 @@ private final class AsyncResult<Value>: @unchecked Sendable {
     func wait(_ operation: @escaping () async throws -> Value) throws -> Value {
         Task.detached(priority: .userInitiated) { [self] in
             do { result = .success(try await operation()) }
+            catch let error as HaasError { result = .failure(Problem(error.description)) }
             catch { result = .failure(error) }
             ready.signal()
         }
@@ -94,17 +96,38 @@ final class HaasEngine {
         let missing = try HaasModels.missing(in: directory)
         guard missing.isEmpty else { throw HaasModels.Incomplete(files: missing) }
         model = try AsyncResult().wait {
-            let asr = try await HaasTranscriber.load(directory: directory, computeUnits: .cpuAndGPU)
-            // Core ML compiles each shape separately. Prepare only the windows
-            // reachable by our segmenter, so a longer first turn never stalls mid-sentence.
-            let frames = Segmenter.limitFrames * 512 / asr.config.mel.hop
-            let sizes = asr.config.windows
-            guard let last = sizes.firstIndex(where: { $0 >= frames }) else {
-                throw Problem(L("Haas のモデルを再ダウンロードしてください。"))
+            let asr = try await Self.load(directory)
+            do {
+                try await Self.prepare(asr)
+                return asr
+            } catch HaasError.loadFailed {
+                // A stale compiled cache must not force a fresh download.
+                // Retry exactly once using the verified source package.
+                let fresh = try await Self.load(directory, rebuild: true)
+                try await Self.prepare(fresh)
+                return fresh
             }
-            try await asr.prepare(windows: Array(sizes[...last]))
-            return asr
         }
+    }
+
+    private static func load(_ directory: URL, rebuild: Bool = false) async throws -> HaasTranscriber {
+        try await HaasTranscriber.load(directory: directory, computeUnits: .cpuAndGPU,
+                                       cacheRevision: HaasModels.revision, rebuild: rebuild)
+    }
+
+    // Each Core ML window holds its own weights. Pad short turns to the
+    // smallest window covering even the segmenter's longest utterance.
+    static func window(hop: Int, sizes: [Int]) -> Int? {
+        guard hop > 0 else { return nil }
+        let frames = Segmenter.limitFrames * 512 / hop
+        return sizes.first { $0 >= frames }
+    }
+
+    private static func prepare(_ asr: HaasTranscriber) async throws {
+        guard let size = window(hop: asr.config.mel.hop, sizes: asr.config.windows) else {
+            throw Problem(L("Haas のモデルを再ダウンロードしてください。"))
+        }
+        try await asr.prepare(windows: [size])
     }
 
     func decode(_ pcm: [Float], clean: Bool, timing: Bool) throws -> Recognition {

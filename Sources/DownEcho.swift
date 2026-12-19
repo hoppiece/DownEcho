@@ -113,8 +113,8 @@ private struct RecorderBar: View {
                 ProgressView(value: statistics.progress).frame(width: 76).accessibilityLabel(L("読み込み"))
             } else if studio.phase == .live {
                 Meters(studio: studio, levels: studio.levels)
-            } else if let model = studio.loadingASR {
-                ProgressView(L("%@ を読み込み中…", model.title)).controlSize(.small)
+            } else if let message = studio.loadingMessage {
+                ProgressView(message).controlSize(.small)
             } else if !studio.canToggle {
                 ProgressView().controlSize(.small)
             }
@@ -299,6 +299,12 @@ struct MainView: View {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if studio.switchingASR {
+            // Re-enter the normal save flow once the loader (including any
+            // fallback) finishes. Keep the main run loop responsive meanwhile.
+            studio.whenIdle = { NSApp.terminate(nil) }
+            return .terminateCancel
+        }
         if studio.busy {
             let alert = NSAlert()
             let stoppable = studio.canToggle || studio.phase == .starting

@@ -10,7 +10,7 @@ DownEcho converts each microphone or playback input to a separate 16 kHz mono st
 
 **Cohere Transcribe 2** and **Haas-ja-v1.5** decode each growing utterance from the beginning. Later words can change earlier spelling and punctuation. The [inference queue](../Sources/Pipeline.swift) retains only the latest pending draft per input and gives final passes priority.
 
-For Japanese, [Haas](../Sources/Haas.swift) runs offline Core ML recognition on each utterance. DownEcho prepares the input lengths the segmenter can produce when switching models to avoid pausing during the first long utterance. Filler reduction switches the decoder from `verbatim` to `intended` mode.
+For Japanese, [Haas](../Sources/Haas.swift) runs offline Core ML recognition on each utterance. Core ML retains weights per input shape. DownEcho loads one window large enough for the longest segment and masks the padding on shorter turns. Filler reduction switches the decoder from `verbatim` to `intended` mode.
 
 **Nemotron 3 Diarization** maintains speaker state per input. Repeating a prefix would count the same voice several times. During live capture the diarizer receives new samples once. DownEcho holds back the tail that could move into the next utterance until the boundary is known.
 

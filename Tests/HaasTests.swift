@@ -7,12 +7,16 @@ extension Tests {
         defer { try? fm.removeItem(at: root) }
         let dir = root.appendingPathComponent(HaasModels.folder)
         let files = HaasModels.files
+        try require(HaasEngine.window(hop: 160, sizes: [512, 1008, 2000, 3008]) == 2000 &&
+                    HaasEngine.window(hop: 160, sizes: [512, 1008]) == nil &&
+                    HaasEngine.window(hop: 0, sizes: [2000]) == nil,
+                    "one warmed encoder covers all VAD segment lengths and rejects incompatible shapes")
         try require(ASRModel.allCases.count == 2 && SpeechLanguage.allCases.allSatisfy {
             ASRModel.haas.language($0) == .ja && ASRModel.cohere.language($0) == $0
         }, "Japanese-only selection leaves the Cohere preference intact")
         try require(files.count == 9 && Set(files.map(\.name)).count == files.count && files.allSatisfy {
             ModelFile.allows($0.source) && $0.source.host == "huggingface.co" &&
-                $0.source.pathComponents[4].count == 40 && $0.source.pathComponents[4].allSatisfy(\.isHexDigit) &&
+                $0.source.pathComponents[4] == HaasModels.revision && HaasModels.revision.count == 40 && $0.source.pathComponents[4].allSatisfy(\.isHexDigit) &&
                 $0.source.path.hasSuffix("/" + HaasModels.folder + "/" + $0.name) &&
                 !$0.name.contains("..") && !$0.name.hasPrefix("/") &&
                 $0.digest.count == 64 && $0.digest.allSatisfy(\.isHexDigit) && $0.size > 0
