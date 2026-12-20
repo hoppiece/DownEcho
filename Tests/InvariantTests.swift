@@ -1,8 +1,79 @@
 import Foundation
 
 extension Tests {
+    private static func checkMicrophoneLanguage() throws {
+        var language = MicrophoneLanguageContext()
+        let long = [Float](repeating: 0, count: 32_000)
+        let short = Phrase(track: .mic, start: 6, samples: [Float](repeating: 0, count: 12_000))
+        func selected(_ phrase: Phrase, model: ASRModel = .cohere, requested: SpeechLanguage = .auto) -> SpeechLanguage {
+            var review = PhraseReview()
+            return language.prepare(phrase, model: model, requested: requested, review: &review)
+        }
+        let first = Phrase(track: .mic, start: 0, samples: long)
+        let second = Phrase(track: .mic, start: 3, samples: long)
+        language.observe(first, text: "こんにちは。", requested: .auto)
+        try require(selected(short) == .auto, "One utterance does not force Japanese")
+        language.observe(second, text: "おはようございます。", requested: .auto)
+        let padded = Phrase(track: .mic, start: 4.84, samples: short.samples)
+        try require(selected(padded) == .ja, "Shared pre-roll retains recent Japanese context")
+        language.observe(padded, text: "うん。", requested: .auto)
+        let preview = Phrase(track: .mic, start: 6, samples: short.samples, preview: true)
+        try require(selected(short) == .ja && selected(preview) == .auto &&
+                    selected(Phrase(track: .mic, start: 6, samples: long)) == .auto &&
+                    selected(Phrase(track: .system, start: 6, samples: short.samples)) == .auto &&
+                    selected(Phrase(track: .mic, start: 36, samples: short.samples)) == .auto &&
+                    selected(short, model: .haas, requested: .auto) == .auto &&
+                    selected(short, model: .cohere, requested: .en) == .en,
+                    "Only recent short auto-detected Cohere microphone finals use Japanese context")
+        // An automatic draft can be much longer in English than its final
+        // Japanese equivalent. The short final is below the retry threshold.
+        let final = Phrase(track: .mic, start: 6, samples: [Float](repeating: 0, count: 46 * 512))
+        var review = PhraseReview()
+        let draft = Recognition(text: "Yes, that's right.", words: [])
+        let reply = Recognition(text: "そうですね。", words: [])
+        _ = review.display(draft, samples: 40 * 512)
+        let before = review.resolve(reply, phrase: final) { _ in reply }
+        try require(before.incomplete, "The mismatched draft would trigger loss detection")
+        let choice = language.prepare(final, model: .cohere, requested: .auto, review: &review)
+        let after = review.resolve(reply, phrase: final) { _ in reply }
+        try require(choice == .ja && !after.incomplete && review.reference(for: before, samples: final.samples.count) == nil,
+                    "A language override discards incompatible draft evidence")
+        _ = review.display(draft, samples: 40 * 512)
+        _ = language.prepare(final, model: .cohere, requested: .en, review: &review)
+        try require(review.resolve(reply, phrase: final) { _ in reply }.incomplete,
+                    "Unchanged recognition language preserves draft loss detection")
+
+        let initial = RecognitionOptions(clean: false, diarize: true, language: .auto)
+        let policy = RecognitionPolicy(initial)
+        policy.microphoneLanguage = language
+        _ = policy.resolve(preview)
+        policy.update(RecognitionOptions(clean: false, diarize: true, language: .en))
+        policy.update(initial)
+        var pending = preview
+        pending.preview = false
+        _ = policy.resolve(pending)
+        try require(policy.microphoneLanguage.prepare(pending, model: .cohere, requested: .auto, review: &review) == .ja,
+                    "An in-flight microphone phrase keeps its original settings")
+        _ = policy.resolve(short)
+        try require(policy.microphoneLanguage.prepare(short, model: .cohere, requested: .auto, review: &review) == .auto,
+                    "Switching languages in silence clears context before the next microphone phrase")
+
+        var explicit = language
+        explicit.observe(short, text: "はい。", requested: .ja)
+        try require(explicit.prepare(short, model: .cohere, requested: .auto, review: &review) == .auto,
+                    "An explicitly selected language cannot seed automatic detection")
+        language.observe(Phrase(track: .mic, start: 7, samples: long), text: "株式会社日本電気", requested: .auto)
+        try require(selected(Phrase(track: .mic, start: 10, samples: short.samples)) == .ja &&
+                    selected(Phrase(track: .mic, start: 36, samples: short.samples)) == .auto,
+                    "Kanji alone neither clears nor renews the hint")
+        language.observe(Phrase(track: .mic, start: 10, samples: long), text: "Let us begin.", requested: .auto)
+        try require(selected(Phrase(track: .mic, start: 13, samples: short.samples)) == .auto,
+                    "A new language resets the microphone hint")
+    }
+
     // Fixed inputs make a failed iteration reproducible without audio or a device.
     static func checkInvariants() throws {
+        try checkMicrophoneLanguage()
         var seed: UInt64 = 0xD0_EC_10
         func pick(_ count: Int) -> Int {
             seed = seed &* 6364136223846793005 &+ 1442695040888963407

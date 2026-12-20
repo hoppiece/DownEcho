@@ -204,6 +204,48 @@ final class StopToken {
     func request() { lock.withLock { stopped = true } }
 }
 
+// A sub-second interjection alone carries little language evidence. Only
+// completed, longer microphone phrases can establish or renew this hint.
+// Scope it to one live pipeline so it cannot leak across recordings.
+struct MicrophoneLanguageContext {
+    private var japaneseCount = 0
+    private var lastEnd: Double?
+
+    private func recent(_ start: Double) -> Bool {
+        guard let lastEnd else { return false }
+        // Consecutive phrases can share padding retained by the segmenter.
+        let padding = Double(Segmenter.Endpoint.nextPreRoll * 512) / 16000
+        return (-padding...30).contains(start - lastEnd)
+    }
+
+    func prepare(_ phrase: Phrase, model: ASRModel, requested: SpeechLanguage,
+                 review: inout PhraseReview) -> SpeechLanguage {
+        guard model == .cohere, requested == .auto, phrase.track == .mic, !phrase.preview,
+              phrase.samples.count <= 24_000, japaneseCount >= 2, recent(phrase.start) else { return requested }
+        // A longer auto-detected preview in another language is not evidence
+        // of dropped words in a Japanese final for the same audio.
+        review = PhraseReview()
+        return .ja
+    }
+
+    mutating func observe(_ phrase: Phrase, text: String, requested: SpeechLanguage) {
+        guard phrase.track == .mic, !phrase.preview else { return }
+        if requested != .auto || !recent(phrase.start) { japaneseCount = 0 }
+        guard requested == .auto, phrase.samples.count > 24_000,
+              text.filter({ $0.isLetter }).count >= 4 else { return }
+        let kana = text.unicodeScalars.filter { (0x3041...0x3096).contains($0.value) || (0x30a1...0x30fa).contains($0.value) }
+        // Sparse kana and all-Han phrases are inconclusive. Neither can
+        // renew the timeout or count as another Japanese utterance.
+        if kana.count >= 3 {
+            japaneseCount = min(2, japaneseCount + 1)
+            lastEnd = phrase.end
+        } else if kana.isEmpty && !text.unicodeScalars.contains(where: { (0x3400...0x9fff).contains($0.value) }) {
+            japaneseCount = 0
+            lastEnd = nil
+        }
+    }
+}
+
 struct RecognitionOptions: Equatable {
     var clean: Bool
     var diarize: Bool
@@ -216,17 +258,36 @@ struct RecognitionOptions: Equatable {
 final class RecognitionPolicy {
     private let lock = NSLock()
     private var next: RecognitionOptions
+    private var resetLanguage = false
+    // Only the serial decoder touches the context and pending phrases.
+    var microphoneLanguage = MicrophoneLanguageContext()
     private var pending = [Track: (UUID, RecognitionOptions)]()
 
     init(_ initial: RecognitionOptions) { next = initial }
-    func update(_ value: RecognitionOptions) { lock.withLock { next = value } }
+    func update(_ value: RecognitionOptions) {
+        lock.withLock {
+            if next.language != value.language { resetLanguage = true }
+            next = value
+        }
+    }
     var current: RecognitionOptions { lock.withLock { next } }
 
     func resolve(_ phrase: Phrase) -> RecognitionOptions {
         let prior = pending[phrase.track]
         let value: RecognitionOptions
-        if let prior, prior.0 == phrase.id { value = prior.1 }
-        else { value = current }
+        if let prior, prior.0 == phrase.id {
+            value = prior.1
+        } else {
+            value = lock.withLock {
+                // Honor the snapshot of an in-flight phrase. Even an Auto →
+                // English → Auto round trip in silence starts a fresh context.
+                if phrase.track == .mic && resetLanguage {
+                    microphoneLanguage = MicrophoneLanguageContext()
+                    resetLanguage = false
+                }
+                return next
+            }
+        }
         pending[phrase.track] = phrase.preview ? (phrase.id, value) : nil
         return value
     }
@@ -446,8 +507,13 @@ final class Pipeline {
             let multiple = Set((turns ?? []).map(\.speaker)).count > 1
             var review = reviews.removeValue(forKey: phrase.id) ?? PhraseReview()
             defer { if phrase.preview { reviews[phrase.id] = review } }
-            guard let result = try decoder.recognize(phrase, clean: options.clean, language: options.language,
+            let language = policy.microphoneLanguage.prepare(phrase, model: decoder.model,
+                                                             requested: options.language, review: &review)
+            guard let result = try decoder.recognize(phrase, clean: options.clean, language: language,
                                                      timing: multiple, review: &review) else { return }
+            if decoder.model == .cohere && !result.incomplete {
+                policy.microphoneLanguage.observe(phrase, text: result.text, requested: options.language)
+            }
             if result.incomplete {
                 if phrase.preview { return }
                 notify(.incomplete(phrase.track, phrase.start))
