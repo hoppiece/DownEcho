@@ -3,6 +3,32 @@ import Foundation
 extension Tests {
     // Fixed inputs make a failed iteration reproducible without audio or a device.
     static func checkInvariants() throws {
+        var language = MicrophoneLanguageContext()
+        let long = [Float](repeating: 0, count: 32_000)
+        let short = Phrase(track: .mic, start: 6, samples: [Float](repeating: 0, count: 12_000))
+        func automatic(_ phrase: Phrase) -> SpeechLanguage {
+            language.language(for: phrase, model: .cohere, requested: .auto)
+        }
+        let first = Phrase(track: .mic, start: 0, samples: long)
+        let second = Phrase(track: .mic, start: 3, samples: long)
+        language.observe(first, text: "こんにちは。", requested: .auto)
+        try require(automatic(short) == .auto, "One utterance does not force Japanese")
+        language.observe(second, text: "おはようございます。", requested: .auto)
+        let padded = Phrase(track: .mic, start: 4.84, samples: short.samples)
+        try require(automatic(padded) == .ja, "Shared pre-roll retains recent Japanese context")
+        language.observe(padded, text: "うん。", requested: .auto)
+        let preview = Phrase(track: .mic, start: 6, samples: short.samples, preview: true)
+        try require(automatic(short) == .ja && automatic(preview) == .auto &&
+                    automatic(Phrase(track: .mic, start: 6, samples: long)) == .auto &&
+                    automatic(Phrase(track: .system, start: 6, samples: short.samples)) == .auto &&
+                    automatic(Phrase(track: .mic, start: 36, samples: short.samples)) == .auto &&
+                    language.language(for: short, model: .haas, requested: .auto) == .auto &&
+                    language.language(for: short, model: .cohere, requested: .en) == .en,
+                    "Only recent short auto-detected Cohere microphone finals use Japanese context")
+        language.observe(Phrase(track: .mic, start: 7, samples: long), text: "Let us begin.", requested: .auto)
+        try require(automatic(Phrase(track: .mic, start: 10, samples: short.samples)) == .auto,
+                    "A new language resets the microphone hint")
+
         var seed: UInt64 = 0xD0_EC_10
         func pick(_ count: Int) -> Int {
             seed = seed &* 6364136223846793005 &+ 1442695040888963407

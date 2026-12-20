@@ -204,6 +204,39 @@ final class StopToken {
     func request() { lock.withLock { stopped = true } }
 }
 
+// A sub-second interjection alone carries little language evidence. Only
+// completed, longer microphone phrases can establish or renew this hint.
+// Scope it to one live pipeline so it cannot leak across recordings.
+struct MicrophoneLanguageContext {
+    private var japaneseCount = 0
+    private var lastEnd: Double?
+
+    private func recent(_ start: Double) -> Bool {
+        guard let lastEnd else { return false }
+        // Consecutive phrases can share padding retained by the segmenter.
+        let padding = Double(Segmenter.Endpoint.nextPreRoll * 512) / 16000
+        return (-padding...30).contains(start - lastEnd)
+    }
+
+    func language(for phrase: Phrase, model: ASRModel, requested: SpeechLanguage) -> SpeechLanguage {
+        guard model == .cohere, requested == .auto, phrase.track == .mic, !phrase.preview,
+              phrase.samples.count <= 24_000, japaneseCount >= 2, recent(phrase.start) else { return requested }
+        return .ja
+    }
+
+    mutating func observe(_ phrase: Phrase, text: String, requested: SpeechLanguage) {
+        guard phrase.track == .mic, !phrase.preview else { return }
+        if requested != .auto || !recent(phrase.start) { japaneseCount = 0 }
+        guard requested == .auto, phrase.samples.count > 24_000,
+              text.filter({ $0.isLetter }).count >= 4 else { return }
+        let kana = text.unicodeScalars.filter { (0x3041...0x3096).contains($0.value) || (0x30a1...0x30fa).contains($0.value) }
+        // Sparse kana are inconclusive. Do not let them extend the timeout.
+        guard kana.isEmpty || kana.count >= 3 else { return }
+        japaneseCount = kana.isEmpty ? 0 : min(2, japaneseCount + 1)
+        lastEnd = phrase.end
+    }
+}
+
 struct RecognitionOptions: Equatable {
     var clean: Bool
     var diarize: Bool
@@ -244,6 +277,7 @@ final class Pipeline {
     // both appear, without enqueuing increasingly stale copies of either.
     private var drafts = [Track: Phrase]()
     private var draftCost = [Track: Double]() // inference queue
+    private var microphoneLanguage = MicrophoneLanguageContext()
     private var reviews = [UUID: PhraseReview]() // inference queue, one entry per active phrase
     private var micOptions: MicrophoneOptions
     private var microphone: MicrophoneProcessing?
@@ -446,8 +480,12 @@ final class Pipeline {
             let multiple = Set((turns ?? []).map(\.speaker)).count > 1
             var review = reviews.removeValue(forKey: phrase.id) ?? PhraseReview()
             defer { if phrase.preview { reviews[phrase.id] = review } }
-            guard let result = try decoder.recognize(phrase, clean: options.clean, language: options.language,
+            let language = microphoneLanguage.language(for: phrase, model: decoder.model, requested: options.language)
+            guard let result = try decoder.recognize(phrase, clean: options.clean, language: language,
                                                      timing: multiple, review: &review) else { return }
+            if decoder.model == .cohere && !result.incomplete {
+                microphoneLanguage.observe(phrase, text: result.text, requested: options.language)
+            }
             if result.incomplete {
                 if phrase.preview { return }
                 notify(.incomplete(phrase.track, phrase.start))
