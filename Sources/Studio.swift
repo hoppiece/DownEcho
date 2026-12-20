@@ -403,6 +403,7 @@ final class Studio: ObservableObject {
 
     // Called only after the quit and save prompts have accepted termination.
     func shutdown() {
+        endTranscriptionActivity()
         translation.disable()
         marker = UUID()
         for observer in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
@@ -722,7 +723,16 @@ final class Studio: ObservableObject {
                 self?.tick()
             }
         }
-        activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated], reason: L("音声の文字起こし"))
+        // userInitiated prevents idle system sleep. Keep the display on as
+        // well, including while the last audio buffers are being processed.
+        activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .idleDisplaySleepDisabled], reason: L("音声の文字起こし"))
+    }
+
+    private func endTranscriptionActivity() {
+        guard let activity else { return }
+        self.activity = nil
+        ProcessInfo.processInfo.endActivity(activity)
     }
 
     private func tick() {
@@ -853,8 +863,7 @@ final class Studio: ObservableObject {
     }
 
     private func finish() {
-        if let activity { ProcessInfo.processInfo.endActivity(activity) }
-        activity = nil
+        endTranscriptionActivity()
         pipeline = nil
         draftRows = DraftRows()
         if !wantsInsertion, let first = lines.firstIndex(where: \.preview) {
