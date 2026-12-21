@@ -113,10 +113,21 @@ jobs:
           ZIP を展開して **DownEcho.app** を「アプリケーション」に移動してください。
           Developer ID で署名し、Apple の公証を受けています。初回に確認後、Hugging Face から約 2.55 GB のモデルを取得します。文字起こしはオフラインで動作します。
 
-          **Japanese ASR beta · 日本語音声認識の試験版**
-          Cohere 2 remains the default. While stopped, choose **Model → Haas-ja 1.5 β** in the sidebar to try [Haas-ja-v1.5](https://huggingface.co/third-intelligence/Haas-ja-v1.5) for Japanese only. The optional download is about 1.30 GB. Use Cohere 2 for mixed Japanese and English.
+          **History and recording · 履歴と録音**
 
-          既定は引き続き Cohere 2 です。停止中にサイドバーの **モデル → Haas-ja 1.5 β** を選ぶと、日本語専用の試験版を追加できます（約 1.30 GB）。英語が混じる場合は Cohere 2 をお使いください。
+          - Save a transcript with ⌘S and reopen it from the sidebar. Resume Recording adds a new WAV to the same timeline. Press ⌘S again to keep the changes. History is local and stores links to audio files.
+          - Choose the microphone and Mac apps in Settings → Input, and the model and speech language in Settings → Transcription.
+          - DownEcho prevents idle sleep and display dimming during transcription and recording.
+
+          - ⌘S で保存した文字起こしはサイドバーの「履歴」から開けます。「続きから録音」で新しい WAV を作り、同じ文書に追記します。変更を残すには再度 ⌘S を押してください。履歴はこの Mac に保存し、音声は元のファイルを参照します。
+          - 入力デバイスと再生元は「設定 → 入力」、モデルと音声言語は「設定 → 文字起こし」に移動しました。
+          - 文字起こし中と録音中は、操作がなくても Mac のスリープと画面の暗転を抑えます。
+
+          **Japanese ASR beta · 日本語音声認識の試験版**
+
+          Cohere 2 remains the default. While stopped, choose **Model → Haas-ja 1.5 β** in Settings to try [Haas-ja-v1.5](https://huggingface.co/third-intelligence/Haas-ja-v1.5) for Japanese only. The optional download is about 1.30 GB. Use Cohere 2 for mixed Japanese and English.
+
+          既定は引き続き Cohere 2 です。停止中に設定の **モデル → Haas-ja 1.5 β** を選ぶと、日本語専用の試験版を追加できます（約 1.30 GB）。英語が混じる場合は Cohere 2 をお使いください。
 
           **Built with PLaMo**
           Optional English ↔ Japanese translation uses PLaMo 3 Translate (0.8B drafts and 2B finals). Only downloaded after accepting [PFN’s terms](https://plamo.preferredai.jp/info/plamo-community-license-en).
