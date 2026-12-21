@@ -69,6 +69,26 @@ Update the [architecture notes](docs/architecture.md) when the pipeline changes.
 
 ## Local builds
 
+Run `make install` on macOS to build the on-demand model variant and update
+DownEcho. It prefers an existing copy in `/Applications`, then
+`~/Applications`. Use `make install INSTALL_DIR="$HOME/Applications"` to
+choose a directory. The script verifies a staged bundle, requests a normal
+quit from the copy at that path, swaps the bundles on the same volume and
+reopens the app if it was running. A pending save or recording prompt needs
+an answer in DownEcho. The installer never force-quits the app.
+
+For an existing signed copy, the installer matches the leaf certificate to
+a local signing identity. It stops if the identity is unavailable. A new
+installation or an ad hoc copy defaults to ad hoc signing. Set
+`DOWNECHO_SIGN_IDENTITY` to choose another local identity, or explicitly
+use `-` for ad hoc. Changing signatures may require granting macOS permissions
+again. Local installs do not submit builds for notarization.
+
+Manual transcript history lives under
+`~/Library/Application Support/DownEcho/History`. Each entry is an atomic
+snapshot with a short JSON header for listing. Keep test snapshots in a
+temporary directory and use synthetic audio. Audio files stay in place.
+
 The second argument to `build.sh` sets the cache and build directory. In
 `app` mode the optional third argument sets the destination, which must end
 in `DownEcho.app`. Quit the existing copy before replacing it.

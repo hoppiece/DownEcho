@@ -17,6 +17,8 @@ On first launch, choose **Download** to fetch the three speech models from Huggi
 - **Speech recognition** — Choose **Model** in the sidebar while stopped. Use **Cohere 2** (default) for mixed Japanese and English. To try the Japanese-only beta, select **Haas-ja 1.5 β** and confirm the one-time download (about 1.30 GB).
 - **Meetings and videos** — Choose an input in the sidebar, then press **Start** or `⌃⌥Space`. You can select individual apps for Mac audio. Muting a call does not mute DownEcho’s microphone.
 - **Recording and replay** — Enable **Save audio** before capture to save a mono WAV. Open the audio and exported SRT together with `⌘O` to replay a passage from its subtitle without running recognition again.
+- **History** — After stopping, press `⌘S` to name and save a transcript. Open it in **History** to restore speaker names, timestamps and audio links. To add an older recording, open the WAV and SRT together with `⌘O`, then press `⌘S`.
+- **Resume Recording** — Open a saved transcript and choose **Resume Recording**. Each take gets a new WAV and continues the document timeline. Press `⌘S` again to keep the changes, or `⌘N` to start a separate document.
 - **Dictation** — In another app’s text field, double-tap the same `⌘` key to start or stop microphone dictation. This requires Accessibility access.
 
 With a microphone and one playback source, DownEcho reduces speaker echo by default. **Settings → Microphone** also offers noise reduction. Both filters affect only the microphone signal used for transcription. Saved audio and the audio sent to a call are unchanged.
@@ -38,11 +40,13 @@ cd DownEcho
 open .build/DownEcho.app
 ```
 
+During development, run `make install` from the repository to update the installed copy. Updating a signed app requires the corresponding signing identity. See [local builds](CONTRIBUTING.md#local-builds).
+
 Run `./build.sh` to bundle speech models instead. Both variants download Haas and translation models separately. The script verifies SHA-256 digests against [Dependencies.lock](Dependencies.lock). Rebuilding with the default ad hoc signature can invalidate macOS permission grants. See [Contributing](CONTRIBUTING.md) for signing and tests.
 
 ## Permissions and privacy
 
-macOS requests Microphone or System Audio Recording access according to your inputs. Save your transcript before quitting. Dictation briefly uses the system clipboard. Check clipboard managers and folder sync settings when working with sensitive material.
+macOS requests Microphone or System Audio Recording access according to your inputs. Transcripts only appear in your local history after you choose **Save to History**. The entry links to the original audio. Removing it leaves the audio and exported TXT or SRT files intact. Double-Command dictation never enters history. Dictation briefly uses the system clipboard. Check clipboard managers and folder sync settings when working with sensitive material.
 
 ## Models and licenses
 
