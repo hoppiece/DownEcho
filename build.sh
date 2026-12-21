@@ -112,7 +112,7 @@ if [[ "$MODE" == unit || "$MODE" == test ]]; then
     optimization="-Onone"
     if [[ "$MODE" == test ]]; then optimization="-O"; fi
     compileSwift "$optimization" -F "$FW" -framework CTranscribe -Xlinker -rpath -Xlinker "$FW" \
-        Sources/{Problem,Localization,Models,TranslationModels,TranslationProtocol,TranslationQueue,Capture,Haas,Engine,PlaybackReference,MicrophoneProcessing,Speakers,Pipeline,TranscriptLayout,Recording,Subtitles,Dictation}.swift Tests/*.swift "$temp/dsp/libspeexdsp.a" "$temp/haas/libHaasCoreML.a" -o "$temp/tests"
+        Sources/{Problem,Localization,Models,TranslationModels,TranslationProtocol,TranslationQueue,Capture,Haas,Engine,PlaybackReference,MicrophoneProcessing,Speakers,Pipeline,TranscriptLayout,Recording,History,Subtitles,Dictation}.swift Tests/*.swift "$temp/dsp/libspeexdsp.a" "$temp/haas/libHaasCoreML.a" -o "$temp/tests"
     if [[ "$MODE" == unit ]]; then
         "$temp/tests" --unit
     else

@@ -84,113 +84,17 @@ struct Sidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            List(selection: source) {
-                Section(L("入力")) {
-                    ForEach(Source.allCases) { input in
-                        Label(input.title, systemImage: input.icon).tag(input)
-                    }
-                    if studio.source != .playback || studio.wantsInsertion {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(L("入力デバイス")).font(.callout).foregroundStyle(.secondary)
-                            Picker(L("入力デバイス"), selection: Binding(
-                                get: { studio.microphone },
-                                set: { uid in studio.changeInput { $0.microphone = uid } }
-                            )) {
-                                Text(L("システムのデフォルト")).tag("")
-                                if !studio.microphone.isEmpty && !studio.microphones.contains(where: { $0.id == studio.microphone }) {
-                                    Text(L("未接続のマイク")).tag(studio.microphone)
-                                }
-                                ForEach(studio.microphones) { mic in Text(mic.name).tag(mic.id) }
-                            }.labelsHidden().pickerStyle(.menu).frame(maxWidth: .infinity)
-                                .accessibilityLabel(L("入力デバイス"))
-                                .help(studio.microphones.first { $0.id == studio.microphone }?.name ?? L("入力デバイスを選択"))
-                        }.padding(.vertical, 5).selectionDisabled()
-                    }
-                    if studio.source != .mic && !studio.wantsInsertion {
-                        VStack(alignment: .leading, spacing: 7) {
-                            Text(L("再生元")).font(.callout).foregroundStyle(.secondary)
-                            Button {
-                                studio.refreshApps()
-                                pickApps = true
-                            } label: {
-                                HStack {
-                                    Text(studio.outputName).lineLimit(1).truncationMode(.tail)
-                                    Spacer(minLength: 2)
-                                    Image(systemName: "chevron.up.chevron.down").imageScale(.small)
-                                }.frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.bordered)
-                            .help(studio.outputName)
-                            .accessibilityLabel(L("再生元、%@", studio.outputName))
-                            .popover(isPresented: $pickApps) { ApplicationPicker(studio: studio) }
-                            if studio.source == .meeting {
-                                Text(L("通話のミュート中もマイクは有効です。"))
-                                    .font(.caption).foregroundStyle(.secondary).lineLimit(nil)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }.padding(.vertical, 6).selectionDisabled()
-                    }
-                }
-                .disabled(!studio.canChangeInput)
-                Section(L("文字起こし")) {
-                    VStack(spacing: 12) {
-                        Picker(L("モデル"), selection: Binding(
-                            get: { studio.loadingASR ?? studio.asr }, set: { studio.selectASR($0) }
-                        )) {
-                            ForEach(ASRModel.allCases, id: \.self) { model in
-                                Text(model.title).tag(model)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .disabled(studio.busy || !studio.readyForASR)
-                        .help(L("Haas は日本語専用の試験版です。英語が混じる場合は Cohere 2 をお使いください。"))
-                        .accessibilityLabel(L("音声認識モデル"))
-                        Picker(L("音声言語"), selection: Binding(
-                            get: { (studio.loadingASR ?? studio.asr).language(studio.language) },
-                            set: { studio.language = $0 }
-                        )) {
-                            ForEach(SpeechLanguage.allCases, id: \.self) { lang in
-                                Text(lang.title).tag(lang)
-                            }
-                        }.pickerStyle(.menu).accessibilityLabel(L("音声言語"))
-                            .disabled(studio.asr == .haas || studio.switchingASR || !studio.canAdjustRecognition)
-                            .help(studio.asr == .haas ? L("Haas は日本語専用の試験版です。英語が混じる場合は Cohere 2 をお使いください。") :
-                                    (studio.busy ? L("次の発話から反映") : L("音声言語")))
-                        Toggle(L("話者分離"), isOn: $studio.diarize)
-                            .toggleStyle(.switch).controlSize(.small)
-                            .disabled(!studio.canAdjustSpeakers)
-                            .accessibilityLabel(L("話者分離"))
-                            .help(studio.phase == .live ? L("次の発話から反映") : L("入力元ごとに最大8人を識別"))
-                        TranslationSwitch(translation: studio.translation).disabled(studio.wantsInsertion)
-                        Toggle(L("録音を保存"), isOn: Binding(
-                            get: { studio.busy ? studio.recording : studio.keepAudio },
-                            set: { enabled in
-                                if enabled && studio.recordingFolder == nil { studio.chooseFolder() }
-                                else { studio.keepAudio = enabled }
-                            }
-                        )).toggleStyle(.switch).controlSize(.small)
-                            .disabled(studio.busy)
-                            .accessibilityLabel(L("録音を保存")).help(L("開始時から WAV に保存。⌘ を2回の音声入力は対象外"))
-                        if studio.keepAudio && (!studio.busy || studio.recording), let folder = studio.recordingFolder {
-                            Button { studio.chooseFolder() } label: {
-                                HStack {
-                                    Image(systemName: "folder")
-                                    Text(folder.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                                    Spacer(minLength: 0)
-                                    Image(systemName: "chevron.right").imageScale(.small)
-                                }
-                            }.font(.callout).buttonStyle(.plain).foregroundStyle(.secondary)
-                                .disabled(studio.busy)
-                                .accessibilityLabel(L("録音の保存先、%@", folder.lastPathComponent))
-                                .help(L("保存先を変更　%@", folder.path))
-                        }
-                    }
-                    .accessibilityElement(children: .contain)
-                    .padding(.vertical, 5).selectionDisabled()
-                }
+            Picker(L("サイドバー"), selection: $studio.showingHistory) {
+                Text(L("入力")).tag(false)
+                Text(L("履歴")).tag(true)
             }
-            .listStyle(.sidebar)
-            .onChange(of: studio.phase) { _, _ in pickApps = false }
+            .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 12).padding(.vertical, 10)
+            if studio.showingHistory {
+                HistorySidebar(studio: studio)
+            } else {
+                inputs
+            }
+            Divider()
             HStack {
                 SettingsLink {
                     Label(L("設定"), systemImage: "gearshape")
@@ -216,6 +120,116 @@ struct Sidebar: View {
             studio.refreshAccess()
             studio.refreshMicrophones()
         }
+    }
+
+    private var inputs: some View {
+        List(selection: source) {
+            Section {
+                ForEach(Source.allCases) { input in
+                    Label(input.title, systemImage: input.icon).tag(input)
+                }
+                if studio.source != .playback || studio.wantsInsertion {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(L("入力デバイス")).font(.callout).foregroundStyle(.secondary)
+                        Picker(L("入力デバイス"), selection: Binding(
+                            get: { studio.microphone },
+                            set: { uid in studio.changeInput { $0.microphone = uid } }
+                        )) {
+                            Text(L("システムのデフォルト")).tag("")
+                            if !studio.microphone.isEmpty && !studio.microphones.contains(where: { $0.id == studio.microphone }) {
+                                Text(L("未接続のマイク")).tag(studio.microphone)
+                            }
+                            ForEach(studio.microphones) { mic in Text(mic.name).tag(mic.id) }
+                        }.labelsHidden().pickerStyle(.menu).frame(maxWidth: .infinity)
+                            .accessibilityLabel(L("入力デバイス"))
+                            .help(studio.microphones.first { $0.id == studio.microphone }?.name ?? L("入力デバイスを選択"))
+                    }.padding(.vertical, 5).selectionDisabled()
+                }
+                if studio.source != .mic && !studio.wantsInsertion {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(L("再生元")).font(.callout).foregroundStyle(.secondary)
+                        Button {
+                            studio.refreshApps()
+                            pickApps = true
+                        } label: {
+                            HStack {
+                                Text(studio.outputName).lineLimit(1).truncationMode(.tail)
+                                Spacer(minLength: 2)
+                                Image(systemName: "chevron.up.chevron.down").imageScale(.small)
+                            }.frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .help(studio.outputName)
+                        .accessibilityLabel(L("再生元、%@", studio.outputName))
+                        .popover(isPresented: $pickApps) { ApplicationPicker(studio: studio) }
+                        if studio.source == .meeting {
+                            Text(L("通話のミュート中もマイクは有効です。"))
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(nil)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }.padding(.vertical, 6).selectionDisabled()
+                }
+            }
+            .disabled(!studio.canChangeInput)
+            Section(L("文字起こし")) {
+                VStack(spacing: 12) {
+                    Picker(L("モデル"), selection: Binding(
+                        get: { studio.loadingASR ?? studio.asr }, set: { studio.selectASR($0) }
+                    )) {
+                        ForEach(ASRModel.allCases, id: \.self) { model in
+                            Text(model.title).tag(model)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .disabled(studio.busy || !studio.readyForASR)
+                    .help(L("Haas は日本語専用の試験版です。英語が混じる場合は Cohere 2 をお使いください。"))
+                    .accessibilityLabel(L("音声認識モデル"))
+                    Picker(L("音声言語"), selection: Binding(
+                        get: { (studio.loadingASR ?? studio.asr).language(studio.language) },
+                        set: { studio.language = $0 }
+                    )) {
+                        ForEach(SpeechLanguage.allCases, id: \.self) { lang in
+                            Text(lang.title).tag(lang)
+                        }
+                    }.pickerStyle(.menu).accessibilityLabel(L("音声言語"))
+                        .disabled(studio.asr == .haas || studio.switchingASR || !studio.canAdjustRecognition)
+                        .help(studio.asr == .haas ? L("Haas は日本語専用の試験版です。英語が混じる場合は Cohere 2 をお使いください。") :
+                                (studio.busy ? L("次の発話から反映") : L("音声言語")))
+                    Toggle(L("話者分離"), isOn: $studio.diarize)
+                        .toggleStyle(.switch).controlSize(.small)
+                        .disabled(!studio.canAdjustSpeakers)
+                        .accessibilityLabel(L("話者分離"))
+                        .help(studio.phase == .live ? L("次の発話から反映") : L("入力元ごとに最大8人を識別"))
+                    TranslationSwitch(translation: studio.translation).disabled(studio.wantsInsertion)
+                    Toggle(L("録音を保存"), isOn: Binding(
+                        get: { studio.busy ? studio.recording : studio.keepAudio },
+                        set: { enabled in
+                            if enabled && studio.recordingFolder == nil { studio.chooseFolder() }
+                            else { studio.keepAudio = enabled }
+                        }
+                    )).toggleStyle(.switch).controlSize(.small)
+                        .disabled(studio.busy)
+                        .accessibilityLabel(L("録音を保存")).help(L("開始時から WAV に保存。⌘ を2回の音声入力は対象外"))
+                    if studio.keepAudio && (!studio.busy || studio.recording), let folder = studio.recordingFolder {
+                        Button { studio.chooseFolder() } label: {
+                            HStack {
+                                Image(systemName: "folder")
+                                Text(folder.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.right").imageScale(.small)
+                            }
+                        }.font(.callout).buttonStyle(.plain).foregroundStyle(.secondary)
+                            .disabled(studio.busy)
+                            .accessibilityLabel(L("録音の保存先、%@", folder.lastPathComponent))
+                            .help(L("保存先を変更　%@", folder.path))
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .padding(.vertical, 5).selectionDisabled()
+            }
+        }
+        .listStyle(.sidebar)
+        .onChange(of: studio.phase) { _, _ in pickApps = false }
     }
 }
 

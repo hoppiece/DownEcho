@@ -62,6 +62,7 @@ struct Tests {
     static func run() throws {
         if CommandLine.arguments.contains("--unit") { try checkLocalization() }
         try checkTranscriptLayout()
+        try checkHistory()
         try checkInvariants()
         try checkModels()
         try checkHaasModels()

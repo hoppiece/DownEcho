@@ -187,6 +187,15 @@ struct ReplayBar: View {
                     }
                     Divider()
                 }
+                if studio.historyEntry != nil {
+                    Menu(L("音声を選び直す")) {
+                        ForEach(studio.clips) { clip in
+                            Button(L("%@　%@", Transcript.clock(clip.origin), clip.url.lastPathComponent)) {
+                                studio.relink(clip)
+                            }
+                        }
+                    }
+                }
                 if let clip = replay.selected {
                     Button(L("Finder に表示")) { NSWorkspace.shared.activateFileViewerSelecting([clip.url]) }
                     Button(L("この音声の字幕を保存…")) { studio.save(subtitle: true, clip: clip) }
