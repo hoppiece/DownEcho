@@ -49,4 +49,17 @@ fi
 export DOWNECHO_SIGN_IDENTITY="${identity:--}"
 ./build.sh distribution "${BUILD_DIR:-.build}" "$stage/DownEcho.app"
 codesign --verify --deep --strict "$stage/DownEcho.app"
-xcrun swift Scripts/Install.swift "$target" "$stage/DownEcho.app" "$original"
+xcrun swift Scripts/Install.swift "$target" "$stage/DownEcho.app" "$original" || {
+    result=$?
+    # App Management may let a terminal create a new app but refuse to
+    # update an existing one. Leave a verified copy for a Finder install.
+    if [[ $result == 77 ]]; then
+        fallback="$(mktemp -d "${BUILD_DIR:-.build}/install.XXXXXXXX")"
+        ditto "$stage/DownEcho.app" "$fallback/DownEcho.app"
+        codesign --verify --deep --strict "$fallback/DownEcho.app"
+        ln -s "$directory" "$fallback/Applications"
+        echo "Open this folder in Finder and drag DownEcho onto Applications:" >&2
+        echo "$(cd "$fallback" && pwd -P)" >&2
+    fi
+    exit "$result"
+}

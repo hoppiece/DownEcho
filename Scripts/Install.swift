@@ -46,7 +46,12 @@ guard running().isEmpty else { fail("DownEcho reopened. Installation cancelled."
 // the target even if the installer is interrupted during replacement.
 let mode = original == "absent" ? RENAME_EXCL : RENAME_SWAP
 guard renamex_np(staged.path, destination.path, UInt32(mode)) == 0 else {
-    fail("Could not install DownEcho: " + String(cString: strerror(errno)))
+    let code = errno
+    if code == EPERM || code == EACCES {
+        FileHandle.standardError.write(Data("macOS denied replacement of \(destination.path).\n".utf8))
+        exit(EX_NOPERM)
+    }
+    fail("Could not install DownEcho: " + String(cString: strerror(code)))
 }
 print("Installed \(destination.path)")
 if !opened.isEmpty {

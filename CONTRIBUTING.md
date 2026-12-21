@@ -76,6 +76,10 @@ choose a directory. The script verifies a staged bundle, requests a normal
 quit from the copy at that path, swaps the bundles on the same volume and
 reopens the app if it was running. A pending save or recording prompt needs
 an answer in DownEcho. The installer never force-quits the app.
+If macOS App Management blocks replacement, the command exits with an
+error and prints a folder containing the verified app and a shortcut to
+the destination. Open the folder in Finder and drag DownEcho onto the
+shortcut to finish the update.
 
 For an existing signed copy, the installer matches the leaf certificate to
 a local signing identity. It stops if the identity is unavailable. A new
