@@ -9,6 +9,11 @@ extension Tests {
                     InputSelection(source: .mic).tracks == [.mic] &&
                     !InputSelection(outputs: [app, .system]).valid &&
                     !InputSelection(outputs: []).valid, "exclusive playback choices and default meeting input")
+        try require(InputSelection(source: .mic).hasSameRoute(as: InputSelection(source: .mic, outputs: [app])) &&
+                    InputSelection(source: .playback).hasSameRoute(as: InputSelection(source: .playback, microphone: "usb")) &&
+                    !InputSelection().hasSameRoute(as: InputSelection(microphone: "usb")) &&
+                    !InputSelection().hasSameRoute(as: InputSelection(outputs: [app])),
+                    "only changes to active devices start a new capture route")
         let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1)!
         buffer.frameLength = 1

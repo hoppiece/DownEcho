@@ -1,6 +1,6 @@
 import AVFoundation
 
-struct SpeakerID: Hashable, Identifiable {
+struct SpeakerID: Hashable, Identifiable, Codable {
     let session: UUID
     let track: Track
     let number: Int
@@ -9,7 +9,7 @@ struct SpeakerID: Hashable, Identifiable {
 }
 
 struct SpeakerBook {
-    private var names = [SpeakerID: String]()
+    private(set) var names = [SpeakerID: String]()
     private var colors = [SpeakerID: Int]()
     func name(_ id: SpeakerID) -> String { names[id] ?? id.initialName }
     func color(_ id: SpeakerID) -> Int { colors[id] ?? (id.number - 1) }
@@ -23,7 +23,7 @@ struct SpeakerBook {
     }
 }
 
-struct Line: Identifiable, Equatable {
+struct Line: Identifiable, Equatable, Codable {
     var id: UUID
     let track: Track
     let start: Double

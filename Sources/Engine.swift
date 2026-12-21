@@ -12,7 +12,7 @@ enum SpeechLanguage: String, CaseIterable {
     }
 }
 
-enum Track: Hashable {
+enum Track: Hashable, Codable {
     case mic, system, file, app(id: String, name: String)
     var rawValue: String {
         switch self {

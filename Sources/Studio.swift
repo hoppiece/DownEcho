@@ -69,7 +69,12 @@ final class Studio: ObservableObject {
     @Published private(set) var asr = ASRModel(rawValue: UserDefaults.standard.string(forKey: "asrModel") ?? "") ?? .cohere
     @Published private(set) var loadingASR: ASRModel?
     var switchingASR: Bool { loadingASR != nil }
-    var loadingMessage: String? { loadingASR.map { L("%@ を読み込み中…", $0.title) } }
+    @Published private(set) var modelError: String?
+    var loadingMessage: String? {
+        if haasSetup != nil { return L("設定で Haas の準備を完了してください") }
+        return loadingASR.map { L("%@ を読み込み中…", $0.title) }
+    }
+    weak var settingsAnchor: NSView?
     @Published var haasSetup: HaasSetupRequest?
     var recognitionLanguage: SpeechLanguage { asr.language(language) }
     @Published var language = SpeechLanguage(rawValue: UserDefaults.standard.string(forKey: "speechLanguage") ?? "") ?? .auto {
@@ -190,11 +195,20 @@ final class Studio: ObservableObject {
     @Published private(set) var reviews = [Review]()
     @Published var inspecting: Review?
     @Published var showReviews = false
-    @Published private var unsavedSessions = Set<UUID>()
-    var unsaved: Bool { !unsavedSessions.isEmpty }
+    @Published private var document = TranscriptDocument()
+    var documentID: UUID { document.id }
+    var unsaved: Bool { !document.unsavedSessions.isEmpty }
     // Re-evaluated only on structural changes, not on every menu redraw.
     private(set) var singleClip = false
-    @Published var showReset = false
+    let history = HistoryStore()
+    var historyEntry: HistoryEntry? { document.entry }
+    @Published private(set) var historyRevision = 0
+    var canSaveHistory: Bool { !busy && (hasContent || !clips.isEmpty) }
+    var canContinue: Bool { hasContent || !clips.isEmpty }
+    var startLabel: String {
+        if canContinue { return keepAudio ? L("続きから録音") : L("続きから開始") }
+        return keepAudio ? L("録音開始") : L("開始")
+    }
     @Published var noSystemSignal = false
     @Published private(set) var changes = TranscriptChanges()
     let models = ModelStore(resources: Bundle.main.resourceURL!, support: .applicationSupportDirectory)
@@ -263,7 +277,7 @@ final class Studio: ObservableObject {
     }
 
     private func applyInput(_ next: InputSelection) {
-        if phase == .live {
+        if phase == .live && !input.hasSameRoute(as: next) {
             guard let pipeline else { return }
             do { try connect(next.tracks, microphone: next.microphone, run: pipeline, initial: false) }
             catch {
@@ -310,7 +324,7 @@ final class Studio: ObservableObject {
 
     var readyForASR: Bool { modelsReady && !switchingASR && haasSetup == nil }
     var canToggle: Bool { readyForASR && (phase == .idle || phase == .live || phase == .reading) }
-    var canReset: Bool { !busy && (!lines.isEmpty || statistics.elapsed > 0 || !recentDictation.isEmpty) }
+    var canReset: Bool { !busy && (!clips.isEmpty || !lines.isEmpty || statistics.elapsed > 0) }
 
     private func indexLines(from first: Int = 0) {
         index.rebuild(lines)
@@ -360,6 +374,7 @@ final class Studio: ObservableObject {
     // succeed. Never start a capture using the previous model's language.
     func selectASR(_ choice: ASRModel, startup: Bool = false) {
         guard !busy, readyForASR, startup || asr != choice else { return }
+        modelError = nil
         loadingASR = choice
         if !startup { error = nil }
         loader.async { [self] in
@@ -381,10 +396,14 @@ final class Studio: ObservableObject {
                         self.selectASR(.cohere)
                         self.error = L("Haas を読み込めないため Cohere 2 に戻しました。%@", message)
                     } else if let missing, self.whenIdle == nil {
-                        self.haasSetup = HaasSetupRequest(files: missing.files)
+                        // Settings may have closed while the loader checked the files.
+                        if let window = self.settingsAnchor?.window, window.isVisible, window.attachedSheet == nil {
+                            self.haasSetup = HaasSetupRequest(files: missing.files)
+                        }
                     } else {
                         self.error = message
                         if startup { self.backend = "—" }
+                        else { self.modelError = message }
                     }
                     self.resumeWhenIdle()
                 }
@@ -403,6 +422,7 @@ final class Studio: ObservableObject {
 
     // Called only after the quit and save prompts have accepted termination.
     func shutdown() {
+        endTranscriptionActivity()
         translation.disable()
         marker = UUID()
         for observer in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
@@ -427,7 +447,7 @@ final class Studio: ObservableObject {
     }
 
     private var canStart: Bool {
-        readyForASR && !showReset && NSApp.modalWindow == nil && !NSApp.windows.contains { $0.attachedSheet != nil }
+        readyForASR && NSApp.modalWindow == nil && !NSApp.windows.contains { $0.attachedSheet != nil }
     }
 
     func toggle() {
@@ -534,17 +554,27 @@ final class Studio: ObservableObject {
             return false
         }
         if let sub = subtitles.first {
-            if let file = audio.first { return restore(audio: file, srt: sub) }
+            if let file = audio.first { return importMedia(audio: file, srt: sub) }
             let matches = ["wav","m4a","mp3","aiff","aif","caf","flac","aac"].map {
                 sub.deletingPathExtension().appendingPathExtension($0)
             }.filter { FileManager.default.fileExists(atPath: $0.path) }
-            if matches.count == 1 { return restore(audio: matches[0], srt: sub) }
+            if matches.count == 1 { return importMedia(audio: matches[0], srt: sub) }
+            let choice = NSAlert()
+            choice.messageText = L("「%@」に合わせる音声", sub.lastPathComponent)
+            choice.addButton(withTitle: L("音声を選択…"))
+            choice.addButton(withTitle: L("字幕のみ開く"))
+            choice.addButton(withTitle: L("キャンセル")).keyEquivalent = "\u{1b}"
+            switch choice.runModal() {
+            case .alertFirstButtonReturn: break
+            case .alertSecondButtonReturn: return importMedia(audio: nil, srt: sub)
+            default: return false
+            }
             let panel = NSOpenPanel()
             panel.title = L("「%@」に合わせる音声", sub.lastPathComponent)
             panel.directoryURL = sub.deletingLastPathComponent()
             panel.allowedContentTypes = [.audio]
             guard panel.runModal() == .OK, let file = panel.url else { return false }
-            return restore(audio: file, srt: sub)
+            return importMedia(audio: file, srt: sub)
         }
         guard let file = audio.first else { return false }
         let sub = file.deletingPathExtension().appendingPathExtension("srt")
@@ -556,29 +586,60 @@ final class Studio: ObservableObject {
             alert.addButton(withTitle: L("再認識"))
             alert.addButton(withTitle: L("キャンセル")).keyEquivalent = "\u{1b}"
             switch alert.runModal() {
-            case .alertFirstButtonReturn: return restore(audio: file, srt: sub)
+            case .alertFirstButtonReturn: return importMedia(audio: file, srt: sub)
             case .alertSecondButtonReturn: break
             default: return false
             }
         }
-        begin(file: file)
-        return true
+        return importMedia(audio: file, srt: nil)
     }
 
-    private func restore(audio: URL, srt: URL) -> Bool {
+    private func importMedia(audio: URL?, srt: URL?) -> Bool {
+        var replacing = false
+        if canContinue {
+            let prompt = NSAlert()
+            prompt.messageText = L("ファイルをどこに開きますか？")
+            prompt.addButton(withTitle: L("新規書類で開く"))
+            prompt.addButton(withTitle: L("現在の末尾に追加"))
+            prompt.addButton(withTitle: L("キャンセル")).keyEquivalent = "\u{1b}"
+            switch prompt.runModal() {
+            case .alertFirstButtonReturn:
+                guard mayLeaveDocument() else { return false }
+                replacing = true
+            case .alertSecondButtonReturn: break
+            default: return false
+            }
+        }
+        if let audio, srt == nil && !replacing {
+            begin(file: audio)
+            return true
+        }
+        return prepareImport(audio: audio, srt: srt, replacing: replacing)
+    }
+
+    private func prepareImport(audio: URL?, srt: URL?, replacing: Bool) -> Bool {
         replay.pause()
         phase = .starting
         wasFile = true
         let session = UUID()
         marker = session
-        let origin = max(statistics.elapsed, lines.last?.end ?? 0)
-        let originalBook = book
+        let origin = replacing ? 0 : continuationTime
+        let originalBook = replacing ? SpeakerBook() : book
         loader.async { [weak self] in
             do {
-                let file = try AVAudioFile(forReading: audio)
-                let duration = Double(file.length) / file.processingFormat.sampleRate
-                let subtitles = try Subtitles.read(srt, duration: duration, session: session, origin: origin)
-                let clip = MediaClip(id: session, url: audio, origin: origin, rows: subtitles.rows)
+                let duration = try audio.map(MediaClip.checkedDuration)
+                guard let srt else {
+                    guard let audio else { throw Problem(L("音声のあるファイルを開いてください。")) }
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.marker == session else { return }
+                        self.reset()
+                        self.begin(file: audio)
+                    }
+                    return
+                }
+                let subtitles = try Subtitles.read(srt, duration: duration ?? 1e10,
+                                                   session: session, origin: origin)
+                let clip = audio.map { MediaClip(id: session, url: $0, origin: origin, rows: subtitles.rows) }
                 var labels = originalBook
                 for row in subtitles.rows { labels.register(row) }
                 for (id, name) in subtitles.names { labels.rename(id, to: name) }
@@ -586,13 +647,17 @@ final class Studio: ObservableObject {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.marker == session else { return }
                     self.phase = .idle
+                    // Commit only after both the subtitles and the player are ready.
+                    if let clip, !self.replay.select(clip) { return }
+                    if replacing { self.reset(keepingPlayback: clip != nil) }
                     self.error = nil
-                    guard self.replay.select(clip) else { return }
+                    let appending = self.canContinue
+                    if let clip { self.clips.append(clip) }
+                    if appending { self.document.unsavedSessions.insert(session) }
                     self.book = updatedBook
-                    self.clips.append(clip)
                     self.lines.append(contentsOf: subtitles.rows)
                     self.translation.sync(from: self.lines.count - subtitles.rows.count, backfill: true)
-                    self.statistics.elapsed = origin + duration
+                    self.statistics.elapsed = max(origin + (duration ?? 0), subtitles.rows.map(\.end).max() ?? origin)
                     self.statistics.speed = Performance()
                     self.indexLines(from: self.lines.count - subtitles.rows.count)
                     self.flash(L("字幕を読み込みました"))
@@ -602,11 +667,23 @@ final class Studio: ObservableObject {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.marker == session else { return }
                     self.phase = .idle
-                    self.error = L("字幕を開けません。%@", message)
+                    self.error = srt == nil ? L("音声ファイルを読み込めません。%@", message) : L("字幕を開けません。%@", message)
                 }
             }
         }
         return true
+    }
+
+    // Retain trailing silence and the longest of any overlapping cues. Time
+    // spent away from the document is not part of the media timeline.
+    private var continuationTime: Double { HistoryDocument.timelineEnd(statistics.elapsed, lines) }
+
+    func recordMore() {
+        guard canContinue, !busy, canStart else { return }
+        if recordingFolder == nil { chooseFolder() }
+        guard recordingFolder != nil else { return }
+        keepAudio = true
+        toggle()
     }
 
     private func begin(file: URL?) {
@@ -629,7 +706,7 @@ final class Studio: ObservableObject {
         statistics.speed = Performance()
         wasFile = file != nil
         firstNew = lines.count
-        offset = max(statistics.elapsed, lines.map(\.end).max() ?? 0)
+        offset = continuationTime
         marker = UUID()
         let ticket = marker
         if file == nil && tracks.contains(.mic) {
@@ -722,7 +799,16 @@ final class Studio: ObservableObject {
                 self?.tick()
             }
         }
-        activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated], reason: L("音声の文字起こし"))
+        // userInitiated prevents idle system sleep. Keep the display on as
+        // well, including while the last audio buffers are being processed.
+        activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .idleDisplaySleepDisabled], reason: L("音声の文字起こし"))
+    }
+
+    private func endTranscriptionActivity() {
+        guard let activity else { return }
+        self.activity = nil
+        ProcessInfo.processInfo.endActivity(activity)
     }
 
     private func tick() {
@@ -816,8 +902,8 @@ final class Studio: ObservableObject {
             if singleClip && !resolved.isEmpty { singleClip = false }
             for line in resolved {
                 book.register(line)
-                if !line.preview && !line.text.isEmpty && !unsavedSessions.contains(marker) {
-                    unsavedSessions.insert(marker)
+                if !line.preview && !line.text.isEmpty && !document.unsavedSessions.contains(marker) {
+                    document.unsavedSessions.insert(marker)
                 }
             }
             index.update(lines, batch: resolved, change: draftRows)
@@ -853,8 +939,7 @@ final class Studio: ObservableObject {
     }
 
     private func finish() {
-        if let activity { ProcessInfo.processInfo.endActivity(activity) }
-        activity = nil
+        endTranscriptionActivity()
         pipeline = nil
         draftRows = DraftRows()
         if !wantsInsertion, let first = lines.firstIndex(where: \.preview) {
@@ -864,10 +949,17 @@ final class Studio: ObservableObject {
         if let url = mediaURL, !wasFile || (statistics.progress > 0 && !requestedStop) {
             let clip = MediaClip(id: marker, url: url, origin: offset, rows: lines)
             clips.append(clip)
-            replay.select(clip)
-            if recording { statistics.elapsed = max(statistics.elapsed, offset + replay.duration) }
+            if replay.select(clip) && recording {
+                statistics.elapsed = max(statistics.elapsed, offset + replay.duration)
+            }
+            if recording || historyEntry != nil { document.unsavedSessions.insert(marker) }
         }
-        if !wantsInsertion { indexLines(from: firstNew) }
+        if !wantsInsertion {
+            // A padded recognition frame can end slightly after the WAV.
+            // Display the same boundary we will save and resume from.
+            statistics.elapsed = continuationTime
+            indexLines(from: firstNew)
+        }
         recording = false
         mediaURL = nil
         let hasNewText = wantsInsertion ? !dictation.text.isEmpty : lines.dropFirst(firstNew).contains { !$0.text.isEmpty }
@@ -922,14 +1014,14 @@ final class Studio: ObservableObject {
         }
         indexLines(from: start)
         translation.sync(from: start)
-        unsavedSessions.insert(first.session)
+        document.unsavedSessions.insert(first.session)
     }
 
     func rename(_ id: SpeakerID, to text: String) {
         guard book.name(id) != text else { return }
         book.rename(id, to: text)
         changes.record(from: nil)
-        unsavedSessions.insert(id.session)
+        document.unsavedSessions.insert(id.session)
     }
 
     func copy(_ text: String? = nil) {
@@ -939,8 +1031,6 @@ final class Studio: ObservableObject {
         NSPasteboard.general.setString(body, forType: .string)
         flash(L("コピーしました"))
     }
-
-    func saveDocument() { save(subtitle: singleClip, clip: singleClip ? clips.first : nil) }
 
     func save(subtitle: Bool = false, clip: MediaClip? = nil) {
         let panel = NSSavePanel()
@@ -970,20 +1060,24 @@ final class Studio: ObservableObject {
                                                  absolute: absolute, origin: paired?.origin ?? 0)
                 if subtitle { try Subtitles.validateExport(contents, rows: rows) }
                 try PrivateOutput.save(contents, to: url)
-                if !busy {
-                    if let clip { unsavedSessions.remove(clip.id) }
-                    else { unsavedSessions.removeAll() }
-                }
+                if !busy { document.exported(clip: clip?.id) }
                 flash(L("保存しました"))
             } catch { self.error = error.localizedDescription }
         }
     }
 
-    func reset() {
-        guard !busy else { return }
-        replay.clear()
+    func newDocument() {
+        guard !busy, mayLeaveDocument() else { return }
+        reset()
+    }
+
+    private func reset(keepingPlayback: Bool = false) {
+        marker = UUID()
+        pendingNotice?.cancel()
+        document = TranscriptDocument()
+        statistics.progress = 0
+        if !keepingPlayback { replay.clear() }
         dictation = DictationBuffer()
-        forgetDictation()
         clips = []
         inspecting = nil
         reviews.removeAll()
@@ -996,7 +1090,6 @@ final class Studio: ObservableObject {
         statistics.elapsed = 0
         error = nil
         notice = nil
-        unsavedSessions.removeAll()
     }
 
     func openAccessibilitySettings() {
@@ -1007,5 +1100,128 @@ final class Studio: ObservableObject {
             let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(options)
         }
+    }
+}
+
+// Only the explicit Save command writes transcript content to the library.
+// Opening, recording, dictating and exporting a file do not create entries.
+extension Studio {
+    private func askTitle(_ title: String, renaming: Bool) -> String? {
+        let prompt = NSAlert()
+        prompt.messageText = renaming ? L("名前を変更") : L("履歴に保存")
+        if !renaming {
+            prompt.informativeText = L("この Mac に文字起こしと音声の保存場所を記録します。")
+        }
+        let field = NSTextField(string: title)
+        field.frame.size = NSSize(width: 302, height: 24)
+        field.setAccessibilityLabel(L("タイトル"))
+        prompt.accessoryView = field
+        prompt.addButton(withTitle: renaming ? L("変更") : L("保存"))
+        prompt.addButton(withTitle: L("キャンセル")).keyEquivalent = "\u{1b}"
+        prompt.window.initialFirstResponder = field
+        guard prompt.runModal() == .alertFirstButtonReturn else { return nil }
+        let value = HistoryEntry.title(field.stringValue)
+        return value.isEmpty ? nil : value
+    }
+
+    @discardableResult
+    func saveToHistory() -> Bool {
+        guard canSaveHistory else { return false }
+        let suggestion = lines.first?.text.prefix(32).description ?? clips.first?.url.deletingPathExtension().lastPathComponent
+        guard let title = historyEntry?.title ?? askTitle(suggestion ?? L("文字起こし"), renaming: false) else { return false }
+        let document = HistoryDocument(id: historyEntry?.id ?? UUID(), title: title, elapsed: statistics.elapsed,
+                                       lines: lines, clips: clips, book: book)
+        do {
+            try history.save(document)
+            self.document.saved(document.entry)
+            historyRevision += 1
+            flash(L("履歴に保存しました"))
+            return true
+        } catch {
+            self.error = L("履歴を保存できません。%@", error.localizedDescription)
+            return false
+        }
+    }
+
+    func mayLeaveDocument() -> Bool {
+        guard unsaved else { return true }
+        let prompt = NSAlert()
+        prompt.messageText = L("変更を履歴に保存しますか？")
+        prompt.informativeText = L("保存しない変更は失われます。音声ファイルは残ります。")
+        prompt.addButton(withTitle: L("履歴に保存"))
+        prompt.addButton(withTitle: L("キャンセル")).keyEquivalent = "\u{1b}"
+        prompt.addButton(withTitle: L("保存しない"))
+        switch prompt.runModal() {
+        case .alertFirstButtonReturn: return saveToHistory()
+        case .alertThirdButtonReturn: return true
+        default: return false
+        }
+    }
+
+    func openHistory(_ entry: HistoryEntry) {
+        guard !busy, historyEntry?.id != entry.id, canStart else { return }
+        do {
+            // Read and validate before offering to discard any unsaved changes.
+            let document = try history.load(entry.id)
+            guard mayLeaveDocument() else { return }
+            reset()
+            self.document.saved(document.entry)
+            lines = document.contents.lines
+            book = document.book
+            clips = document.clips
+            statistics.elapsed = document.entry.elapsed
+            reviews = lines.filter(\.incomplete).map { Review(row: $0, text: $0.text) }
+            showReviews = !reviews.isEmpty
+            indexLines()
+            translation.sync(from: 0, backfill: true)
+            let available = clips.filter { FileManager.default.isReadableFile(atPath: $0.url.path) }
+            if let clip = available.last { replay.select(clip) }
+            if available.count < clips.count {
+                error = L("見つからない音声があります。再生メニューから選び直せます。")
+            }
+        } catch { self.error = L("履歴を開けません。%@", error.localizedDescription) }
+    }
+
+    func renameHistory(_ entry: HistoryEntry) {
+        guard !busy, let title = askTitle(entry.title, renaming: true), title != entry.title else { return }
+        do {
+            let saved = try history.rename(entry.id, to: title)
+            if historyEntry?.id == entry.id { document.entry = saved }
+            historyRevision += 1
+        } catch { self.error = L("履歴を保存できません。%@", error.localizedDescription) }
+    }
+
+    func removeHistory(_ entry: HistoryEntry) {
+        guard !busy else { return }
+        let prompt = NSAlert()
+        prompt.messageText = L("「%@」を履歴から削除しますか？", entry.title)
+        prompt.informativeText = L("元の音声と書き出したファイルは残ります。")
+        prompt.addButton(withTitle: L("キャンセル")).keyEquivalent = "\u{1b}"
+        let remove = prompt.addButton(withTitle: L("履歴から削除"))
+        remove.hasDestructiveAction = true
+        guard prompt.runModal() == .alertSecondButtonReturn else { return }
+        do {
+            try history.remove(entry.id)
+            if historyEntry?.id == entry.id {
+                if unsaved { document.detach(lines: lines, clips: clips) } else { reset() }
+            }
+            historyRevision += 1
+        } catch { self.error = L("履歴を削除できません。%@", error.localizedDescription) }
+    }
+
+    func relink(_ clip: MediaClip) {
+        guard !busy, let index = clips.firstIndex(where: { $0.id == clip.id }) else { return }
+        let panel = NSOpenPanel()
+        panel.title = L("「%@」に合わせる音声", clip.url.lastPathComponent)
+        panel.allowedContentTypes = [.audio]
+        guard panel.runModal() == .OK, let url = panel.url, url.isFileURL else { return }
+        let new = MediaClip(id: clip.id, url: url, origin: clip.origin, rows: lines)
+        guard let file = try? AVAudioFile(forReading: url),
+              Double(file.length) / file.processingFormat.sampleRate + 0.5 >= (clip.cues.map(\.end).max() ?? 0)
+        else { error = L("字幕が音声の長さを超えています。この録音に対応する字幕を選んでください。"); return }
+        guard replay.select(new) else { return }
+        clips[index] = new
+        document.unsavedSessions.insert(clip.id)
+        error = nil
     }
 }

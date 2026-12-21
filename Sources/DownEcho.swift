@@ -91,7 +91,7 @@ private struct RecorderBar: View {
 
     private var action: String {
         switch studio.phase {
-        case .idle: return studio.keepAudio ? L("録音開始") : L("開始")
+        case .idle: return studio.startLabel
         case .live: return L("停止")
         case .reading: return L("中断")
         case .starting: return L("準備中")
@@ -114,7 +114,13 @@ private struct RecorderBar: View {
             } else if studio.phase == .live {
                 Meters(studio: studio, levels: studio.levels)
             } else if let message = studio.loadingMessage {
-                ProgressView(message).controlSize(.small)
+                if studio.haasSetup != nil {
+                    Button(message) {
+                        studio.settingsAnchor?.window?.makeKeyAndOrderFront(nil)
+                    }.buttonStyle(.link).layoutPriority(1)
+                } else {
+                    ProgressView(message).controlSize(.small)
+                }
             } else if !studio.canToggle {
                 ProgressView().controlSize(.small)
             }
@@ -130,7 +136,7 @@ private struct RecorderBar: View {
                 Text(studio.wantsInsertion ? L("音声入力中") : studio.phase.title).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            if !studio.lines.isEmpty && studio.notice == nil {
+            if !studio.lines.isEmpty && studio.notice == nil && studio.loadingMessage == nil {
                 Text(L("%@ 文字", String(studio.characterCount))).font(.callout).monospacedDigit()
                     .foregroundStyle(.secondary).lineLimit(1)
             }
@@ -206,7 +212,7 @@ struct MainView: View {
             VStack(spacing: 0) {
                 Group {
                     if studio.lines.isEmpty { EmptyDocument(studio: studio, levels: studio.levels, targeted: targeted) }
-                    else { TranscriptView(studio: studio, cursor: studio.replay.cursor) }
+                    else { TranscriptView(studio: studio, cursor: studio.replay.cursor).id(studio.documentID) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(nsColor: .textBackgroundColor))
@@ -249,21 +255,23 @@ struct MainView: View {
                 RecorderBar(studio: studio)
             }
             .frame(minWidth: 518, minHeight: 410)
-            .navigationTitle("DownEcho")
+            .navigationTitle(studio.historyEntry?.title ?? "DownEcho")
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    Button(L("新規"), systemImage: "square.and.pencil") { studio.showReset = true }
+                    Button(L("新規"), systemImage: "square.and.pencil") { studio.newDocument() }
                         .help(L("新規作成（⌘N）")).disabled(!studio.canReset)
                     Button(L("開く"), systemImage: "folder") { studio.openFile() }
                         .help(L("音声と字幕を開く（⌘O）")).disabled(!studio.readyForASR || studio.busy)
                     Button(L("全文をコピー"), systemImage: "doc.on.doc") { studio.copy() }
                         .disabled(!studio.hasContent).help(L("全文をコピー"))
                     Menu {
-                        Button(L("テキスト（.txt）…")) { studio.save() }
-                        Button(L("字幕（.srt）…")) { studio.save(subtitle: true) }
+                        Button(L("履歴に保存")) { studio.saveToHistory() }.disabled(!studio.canSaveHistory)
+                        Divider()
+                        Button(L("テキスト（.txt）…")) { studio.save() }.disabled(!studio.hasContent)
+                        Button(L("字幕（.srt）…")) { studio.save(subtitle: true) }.disabled(!studio.hasContent)
                     } label: { Label(L("保存"), systemImage: "square.and.arrow.down") }
                         .accessibilityLabel(L("保存"))
-                        .disabled(!studio.hasContent).help(L("保存"))
+                        .disabled(!studio.hasContent && !studio.canSaveHistory).help(L("保存"))
                 }
             }
         }
@@ -273,15 +281,8 @@ struct MainView: View {
             studio.launch()
         }
         .onDisappear { studio.windowClosed() }
-        .sheet(item: $studio.haasSetup) { HaasSetup(studio: studio, request: $0) }
         .sheet(item: $studio.inspecting) { review in
             RecognitionReview(studio: studio, item: review)
-        }
-        .alert(L("新しい文字起こしを始めますか？"), isPresented: $studio.showReset) {
-            Button(L("キャンセル"), role: .cancel) { }
-            Button(L("消去して新規作成"), role: .destructive) { studio.reset() }
-        } message: {
-            Text(studio.keepAudio ? L("現在の文字起こしを消去します。次回も録音を保存します。") : L("現在の文字起こしを消去します。"))
         }
     }
 }
@@ -318,21 +319,7 @@ struct MainView: View {
                 return .terminateCancel
             }
         }
-        if studio.unsaved {
-            let alert = NSAlert()
-            alert.messageText = L("文字起こしを保存しますか？")
-            alert.informativeText = L("保存せずに終了すると、今回の文章は消去されます。")
-            alert.addButton(withTitle: studio.singleClip ? L("字幕を保存") : L("テキストを保存"))
-            alert.addButton(withTitle: L("キャンセル")).keyEquivalent = "\u{1b}"
-            alert.addButton(withTitle: L("保存せず終了"))
-            switch alert.runModal() {
-            case .alertFirstButtonReturn:
-                studio.saveDocument()
-                return studio.unsaved ? .terminateCancel : .terminateNow
-            case .alertThirdButtonReturn: return .terminateNow
-            default: return .terminateCancel
-            }
-        }
+        if !studio.mayLeaveDocument() { return .terminateCancel }
         return .terminateNow
     }
 }
@@ -348,16 +335,14 @@ private struct DocumentCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button(L("新規作成")) {
                 openWindow(id: "main")
-                studio.showReset = true
+                studio.newDocument()
             }
                 .keyboardShortcut("n").disabled(!studio.canReset)
             Button(L("音声と字幕を開く…")) { studio.openFile() }
                 .keyboardShortcut("o").disabled(!studio.readyForASR || studio.busy)
-            Button(studio.singleClip ? L("この音声の字幕を保存…") : L("テキストを保存…")) { studio.saveDocument() }
-                .keyboardShortcut("s").disabled(!studio.hasContent)
-            if studio.singleClip {
-                Button(L("テキストを保存…")) { studio.save() }.disabled(!studio.hasContent)
-            }
+            Button(L("履歴に保存")) { studio.saveToHistory() }
+                .keyboardShortcut("s").disabled(!studio.canSaveHistory)
+            Button(L("テキストを保存…")) { studio.save() }.disabled(!studio.hasContent)
             Button(L("字幕を保存…")) { studio.save(subtitle: true) }
                 .keyboardShortcut("s", modifiers: [.command, .shift]).disabled(!studio.hasContent)
         }
@@ -367,6 +352,8 @@ private struct DocumentCommands: Commands {
         CommandMenu(L("音声")) {
             Button(studio.phase == .live ? L("文字起こしを停止") : L("文字起こしを開始")) { studio.toggle() }
                 .disabled(!studio.readyForASR || (studio.busy && studio.phase != .live))
+            Button(L("続きから録音")) { studio.recordMore() }
+                .disabled(!studio.canContinue || studio.busy || !studio.readyForASR)
             if !studio.recentDictation.isEmpty {
                 Button(L("直前の音声入力をコピー")) { studio.copy(studio.recentDictation) }
                 Button(L("直前の音声入力を消去")) { studio.forgetDictation() }

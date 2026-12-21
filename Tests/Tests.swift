@@ -62,6 +62,7 @@ struct Tests {
     static func run() throws {
         if CommandLine.arguments.contains("--unit") { try checkLocalization() }
         try checkTranscriptLayout()
+        try checkHistory()
         try checkInvariants()
         try checkModels()
         try checkHaasModels()
@@ -173,6 +174,16 @@ struct Tests {
             let attrs = try FileManager.default.attributesOfItem(atPath: recorded.path)
             try require(mode.isRegularFile == true && attrs[.posixPermissions] as? Int == 0o600,
                         "owner-only WAV recording")
+            let validated = try MediaClip.checkedDuration(recorded)
+            let broken = folder.appendingPathComponent("corrupt.wav")
+            try Data("broken".utf8).write(to: broken)
+            let empty = folder.appendingPathComponent("empty.wav")
+            let settings = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!.settings
+            try AVAudioFile(forWriting: empty, settings: settings).close()
+            try require(validated == 4.25 && (try? MediaClip.checkedDuration(broken)) == nil &&
+                        (try? MediaClip.checkedDuration(empty)) == nil &&
+                        (try? MediaClip.checkedDuration(folder.appendingPathComponent("missing.wav"))) == nil,
+                        "replacement imports require readable audio frames before dropping the current document")
             let audio = try AVAudioFile(forReading: recorded)
             let block = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: UInt32(audio.length))!
             try audio.read(into: block)

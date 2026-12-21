@@ -214,6 +214,11 @@ struct InputSelection: Equatable {
         source == .mic ? [.mic] : outputs + (source == .meeting ? [.mic] : [])
     }
 
+    // Editing an inactive device in Settings must not flush the live audio buffers.
+    func hasSameRoute(as other: Self) -> Bool {
+        tracks == other.tracks && (!tracks.contains(.mic) || microphone == other.microphone)
+    }
+
     var valid: Bool {
         !outputs.isEmpty && outputs.allSatisfy(\.isPlayback) &&
         (outputs == [.system] || !outputs.contains(.system)) && Set(outputs).count == outputs.count
