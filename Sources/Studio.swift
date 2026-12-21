@@ -610,14 +610,14 @@ final class Studio: ObservableObject {
             default: return false
             }
         }
-        if let srt { return restore(audio: audio, srt: srt, replacing: replacing) }
-        guard let audio else { return false }
-        if replacing { reset() }
-        begin(file: audio)
-        return true
+        if let audio, srt == nil && !replacing {
+            begin(file: audio)
+            return true
+        }
+        return prepareImport(audio: audio, srt: srt, replacing: replacing)
     }
 
-    private func restore(audio: URL?, srt: URL, replacing: Bool) -> Bool {
+    private func prepareImport(audio: URL?, srt: URL?, replacing: Bool) -> Bool {
         replay.pause()
         phase = .starting
         wasFile = true
@@ -627,9 +627,15 @@ final class Studio: ObservableObject {
         let originalBook = replacing ? SpeakerBook() : book
         loader.async { [weak self] in
             do {
-                let duration = try audio.map { url in
-                    let file = try AVAudioFile(forReading: url)
-                    return Double(file.length) / file.processingFormat.sampleRate
+                let duration = try audio.map(MediaClip.checkedDuration)
+                guard let srt else {
+                    guard let audio else { throw Problem(L("音声のあるファイルを開いてください。")) }
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.marker == session else { return }
+                        self.reset()
+                        self.begin(file: audio)
+                    }
+                    return
                 }
                 let subtitles = try Subtitles.read(srt, duration: duration ?? 1e10,
                                                    session: session, origin: origin)
@@ -641,14 +647,12 @@ final class Studio: ObservableObject {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.marker == session else { return }
                     self.phase = .idle
-                    // Leave the current document intact if subtitle validation failed.
-                    if replacing { self.reset() }
+                    // Commit only after both the subtitles and the player are ready.
+                    if let clip, !self.replay.select(clip) { return }
+                    if replacing { self.reset(keepingPlayback: clip != nil) }
                     self.error = nil
                     let appending = self.canContinue
-                    if let clip {
-                        guard self.replay.select(clip) else { return }
-                        self.clips.append(clip)
-                    }
+                    if let clip { self.clips.append(clip) }
                     if appending { self.document.unsavedSessions.insert(session) }
                     self.book = updatedBook
                     self.lines.append(contentsOf: subtitles.rows)
@@ -663,7 +667,7 @@ final class Studio: ObservableObject {
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.marker == session else { return }
                     self.phase = .idle
-                    self.error = L("字幕を開けません。%@", message)
+                    self.error = srt == nil ? L("音声ファイルを読み込めません。%@", message) : L("字幕を開けません。%@", message)
                 }
             }
         }
@@ -1067,12 +1071,12 @@ final class Studio: ObservableObject {
         reset()
     }
 
-    private func reset() {
+    private func reset(keepingPlayback: Bool = false) {
         marker = UUID()
         pendingNotice?.cancel()
         document = TranscriptDocument()
         statistics.progress = 0
-        replay.clear()
+        if !keepingPlayback { replay.clear() }
         dictation = DictationBuffer()
         clips = []
         inspecting = nil

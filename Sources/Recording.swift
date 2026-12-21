@@ -130,6 +130,19 @@ final class Recording {
 // A document can contain separate recording sessions, unrecorded passages
 // and imported audio. Store only time ranges here, never a copy of the text.
 struct MediaClip: Identifiable {
+    // Probe actual frames before replacing an open document. A valid container
+    // or a nonzero reported duration alone does not guarantee decodable audio.
+    static func checkedDuration(_ url: URL) throws -> Double {
+        let file = try AVAudioFile(forReading: url)
+        let format = file.processingFormat
+        let invalid = Problem(L("音声のあるファイルを開いてください。"))
+        guard file.length > 0, format.sampleRate.isFinite, format.sampleRate > 0,
+              let probe = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024) else { throw invalid }
+        try file.read(into: probe)
+        guard probe.frameLength > 0 else { throw invalid }
+        return Double(file.length) / format.sampleRate
+    }
+
     struct Cue: Equatable {
         let id: UUID
         let start: Double
