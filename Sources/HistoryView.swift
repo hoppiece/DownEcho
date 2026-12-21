@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct HistorySidebar: View {
+struct HistorySection: View {
     @ObservedObject var studio: Studio
     @State private var entries = [HistoryEntry]()
     @State private var search = ""
@@ -12,54 +12,36 @@ struct HistorySidebar: View {
     }
 
     var body: some View {
-        VStack(spacing: 9) {
+        Section {
             if !entries.isEmpty {
                 TextField(L("タイトルで検索"), text: $search)
-                    .textFieldStyle(.roundedBorder).padding(.horizontal, 12)
+                    .textFieldStyle(.roundedBorder).selectionDisabled()
             }
             if failed {
                 Text(L("一部の履歴を読み込めません。")).font(.caption).foregroundStyle(.secondary)
             }
             if !loaded {
-                Spacer()
                 ProgressView().controlSize(.small)
-                Spacer()
             } else if matches.isEmpty {
-                Spacer()
-                Image(systemName: entries.isEmpty ? "clock" : "magnifyingglass")
-                    .font(.title2).foregroundStyle(.secondary)
                 Text(entries.isEmpty ? L("保存した履歴はありません") : L("該当する履歴はありません"))
                     .font(.callout).foregroundStyle(.secondary)
-                if entries.isEmpty {
-                    Button(L("音声や字幕を開く…")) { studio.openFile() }
-                        .disabled(studio.busy || !studio.readyForASR)
-                }
-                Spacer()
             } else {
-                List(matches) { entry in
+                ForEach(matches) { entry in
                     row(entry)
                         .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0))
+                        .selectionDisabled()
                 }
-                .listStyle(.sidebar)
             }
-            if studio.canContinue {
-                Divider()
-                if !studio.keepAudio {
-                    Button { studio.recordMore() } label: {
-                        Label(L("続きから録音"), systemImage: "record.circle").frame(maxWidth: .infinity)
-                    }
-                    .disabled(studio.busy || !studio.readyForASR)
-                    .padding(.horizontal, 12)
-                }
-                Button { studio.saveToHistory() } label: {
-                    Label(L("履歴に保存"), systemImage: "tray.and.arrow.down")
-                        .frame(maxWidth: .infinity)
-                }
-                .disabled(!studio.canSaveHistory)
-                .padding(.horizontal, 12)
+        } header: {
+            HStack {
+                Text(L("履歴"))
+                Spacer()
+                Button(L("履歴に保存"), systemImage: "tray.and.arrow.down") { studio.saveToHistory() }
+                    .labelStyle(.iconOnly).buttonStyle(.borderless)
+                    .help(L("履歴に保存") + "  ⌘S")
+                    .disabled(!studio.canSaveHistory)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: studio.historyRevision) {
             let store = studio.history
             let result = await Task.detached(priority: .userInitiated) { try? store.list() }.value
@@ -67,6 +49,7 @@ struct HistorySidebar: View {
             loaded = true
             failed = result == nil || result?.unreadable != 0
             entries = result?.entries ?? []
+            if entries.isEmpty { search = "" }
         }
     }
 

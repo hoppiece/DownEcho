@@ -11,7 +11,7 @@ test clips. Install these voices in System Settings if needed.
 
 - `./build.sh test .build --haas "$HOME/Library/Application Support/DownEcho/Haas-ja-v1.5-fp16"`
   also checks Japanese drafts, token timing, filler reduction and teardown after
-  you install Haas from the sidebar. The tests never download optional weights.
+  you install Haas from Settings → Transcription. The tests never download optional weights.
 - `./build.sh test .build --overlap` simulates simultaneous speech at real speed.
 - `./build.sh test .build --compare` feeds the same continuous mix to both
   Nemotron presets. It counts 50 ms frames with both source waveforms above

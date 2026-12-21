@@ -70,6 +70,7 @@ final class Studio: ObservableObject {
     @Published private(set) var loadingASR: ASRModel?
     var switchingASR: Bool { loadingASR != nil }
     var loadingMessage: String? { loadingASR.map { L("%@ を読み込み中…", $0.title) } }
+    var settingsVisible = false
     @Published var haasSetup: HaasSetupRequest?
     var recognitionLanguage: SpeechLanguage { asr.language(language) }
     @Published var language = SpeechLanguage(rawValue: UserDefaults.standard.string(forKey: "speechLanguage") ?? "") ?? .auto {
@@ -195,7 +196,6 @@ final class Studio: ObservableObject {
     // Re-evaluated only on structural changes, not on every menu redraw.
     private(set) var singleClip = false
     let history = HistoryStore()
-    @Published var showingHistory = false
     @Published private(set) var historyEntry: HistoryEntry?
     @Published private(set) var historyRevision = 0
     var canSaveHistory: Bool { !busy && (hasContent || !clips.isEmpty) }
@@ -390,7 +390,8 @@ final class Studio: ObservableObject {
                         self.selectASR(.cohere)
                         self.error = L("Haas を読み込めないため Cohere 2 に戻しました。%@", message)
                     } else if let missing, self.whenIdle == nil {
-                        self.haasSetup = HaasSetupRequest(files: missing.files)
+                        // Settings may have closed while the loader checked the files.
+                        if self.settingsVisible { self.haasSetup = HaasSetupRequest(files: missing.files) }
                     } else {
                         self.error = message
                         if startup { self.backend = "—" }
@@ -1034,7 +1035,6 @@ final class Studio: ObservableObject {
     func newDocument() {
         guard !busy, mayLeaveDocument() else { return }
         reset()
-        showingHistory = false
     }
 
     private func reset() {

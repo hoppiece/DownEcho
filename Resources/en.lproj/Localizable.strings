@@ -67,7 +67,7 @@
 "ファイル" = "File";
 "ファイルの話者分離に失敗しました" = "Couldn’t identify speakers in the file";
 "マイク" = "Microphone";
-"マイク ＋ Mac" = "Microphone + Mac";
+"マイク ＋ Mac" = "Mic + Mac";
 "マイクを設定できません。" = "Couldn’t set up the microphone.";
 "マイク入力" = "Microphone input";
 "メモリと認識速度" = "Memory and transcription speed";
@@ -283,7 +283,7 @@
 "音声入力中" = "Dictating";
 "音声形式の取得" = "Audio format detection";
 "音声形式を確認してください" = "Check the audio format.";
-"音声言語" = "Language";
+"音声言語" = "Speech language";
 "音声認識" = "Transcription";
 "音声認識に失敗しました" = "Transcription failed";
 "音声認識エンジンは終了しました。" = "The speech recognition engine has stopped.";
@@ -350,7 +350,6 @@
 "「%@」を履歴から削除しますか？" = "Delete “%@” from history?";
 "この Mac に文字起こしと音声の保存場所を記録します。" = "Save the transcript and audio file locations on this Mac.";
 "この履歴を読み込めません。" = "This history entry could not be read.";
-"サイドバー" = "Sidebar";
 "タイトル" = "Title";
 "タイトルで検索" = "Search titles";
 "一部の履歴を読み込めません。" = "Some entries could not be read.";
@@ -371,13 +370,11 @@
 "履歴の操作" = "History actions";
 "履歴を保存できません。%@" = "Couldn’t save to history. %@";
 "履歴を削除できません。%@" = "Couldn’t remove this entry. %@";
-"履歴を表示" = "Show History";
 "履歴を開けません。%@" = "Couldn’t open this entry. %@";
 "続きから録音" = "Resume Recording";
 "続きから開始" = "Continue";
 "見つからない音声があります。再生メニューから選び直せます。" = "Some audio files are missing. Relink them in the playback menu.";
 "該当する履歴はありません" = "No matching transcripts";
 "音声あり" = "Audio attached";
-"音声や字幕を開く…" = "Open Audio or Subtitles…";
 "音声を選び直す" = "Relink Audio";
 "音声を選択…" = "Choose Audio…";

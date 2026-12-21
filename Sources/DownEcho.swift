@@ -275,7 +275,6 @@ struct MainView: View {
             studio.launch()
         }
         .onDisappear { studio.windowClosed() }
-        .sheet(item: $studio.haasSetup) { HaasSetup(studio: studio, request: $0) }
         .sheet(item: $studio.inspecting) { review in
             RecognitionReview(studio: studio, item: review)
         }
@@ -342,8 +341,6 @@ private struct DocumentCommands: Commands {
                 .keyboardShortcut("s", modifiers: [.command, .shift]).disabled(!studio.hasContent)
         }
         CommandGroup(after: .toolbar) {
-            Button(L("履歴を表示")) { openWindow(id: "main"); studio.showingHistory = true }
-                .keyboardShortcut("y")
             Toggle(L("発話を時刻で表示"), isOn: $studio.absolute)
         }
         CommandMenu(L("音声")) {
