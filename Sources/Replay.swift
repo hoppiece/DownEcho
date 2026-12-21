@@ -187,12 +187,10 @@ struct ReplayBar: View {
                     }
                     Divider()
                 }
-                if studio.historyEntry != nil {
-                    Menu(L("音声を選び直す")) {
-                        ForEach(studio.clips) { clip in
-                            Button(L("%@　%@", Transcript.clock(clip.origin), clip.url.lastPathComponent)) {
-                                studio.relink(clip)
-                            }
+                Menu(L("音声を選び直す")) {
+                    ForEach(studio.clips) { clip in
+                        Button(L("%@　%@", Transcript.clock(clip.origin), clip.url.lastPathComponent)) {
+                            studio.relink(clip)
                         }
                     }
                 }
