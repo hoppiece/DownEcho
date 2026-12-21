@@ -18,7 +18,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(refresh),
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         subscription = Publishers.CombineLatest4(studio.$phase, studio.$recording, studio.$error, studio.$interfaceLanguage)
-            .combineLatest(studio.$statusVisibility, studio.$loadingASR)
+            .combineLatest(studio.$statusVisibility, studio.$loadingASR, studio.$haasSetup)
             .receive(on: RunLoop.main).sink { [weak self] _ in self?.refresh() }
         refresh()
     }

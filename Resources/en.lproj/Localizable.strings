@@ -378,3 +378,7 @@
 "音声あり" = "Audio attached";
 "音声を選び直す" = "Relink Audio";
 "音声を選択…" = "Choose Audio…";
+"ファイルをどこに開きますか？" = "Where should this file open?";
+"新規書類で開く" = "Open as New Document";
+"現在の末尾に追加" = "Append to Current Document";
+"設定で Haas の準備を完了してください" = "Finish Haas setup in Settings";

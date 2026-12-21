@@ -17,6 +17,31 @@ struct HistoryEntry: Identifiable, Codable, Equatable {
     }
 }
 
+// The open document outlives its first save and may also survive deletion
+// of its saved copy. Only changing documents should reset the transcript view.
+struct TranscriptDocument {
+    let id = UUID()
+    var entry: HistoryEntry?
+    var unsavedSessions = Set<UUID>()
+
+    mutating func saved(_ item: HistoryEntry) {
+        entry = item
+        unsavedSessions.removeAll()
+    }
+
+    mutating func exported(clip: UUID?) {
+        guard entry == nil else { return }
+        if let clip { unsavedSessions.remove(clip) }
+        else { unsavedSessions.removeAll() }
+    }
+
+    mutating func detach(lines: [Line], clips: [MediaClip]) {
+        entry = nil
+        unsavedSessions.formUnion(lines.map(\.session))
+        unsavedSessions.formUnion(clips.map(\.id))
+    }
+}
+
 struct HistoryDocument {
     struct Audio: Codable {
         let id: UUID

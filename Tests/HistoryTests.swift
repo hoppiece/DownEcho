@@ -54,6 +54,25 @@ extension Tests {
                     reopened.clips[1].active(at: 0.6).first?.id == next.id &&
                     reopened.book.name(next.identities[0]) != "B",
                     "resuming updates one document, preserves earlier audio and keeps new speaker IDs separate")
+        var open = TranscriptDocument()
+        let viewID = open.id
+        open.unsavedSessions.insert(first)
+        open.saved(saved.entry)
+        try require(open.id == viewID && open.entry == saved.entry && open.unsavedSessions.isEmpty,
+                    "first save keeps the document view and clears pending changes")
+        open.unsavedSessions.insert(second)
+        open.entry = renamed
+        open.exported(clip: nil)
+        try require(open.id == viewID && open.unsavedSessions == [second],
+                    "rename and text export preserve unsaved changes in an open history entry")
+        open.detach(lines: more, clips: reopened.clips)
+        open.exported(clip: second)
+        try require(open.id == viewID && open.entry == nil && open.unsavedSessions == [first],
+                    "after deleting an open entry, exporting the newest take still protects older text")
+        open.exported(clip: nil)
+        let fresh = TranscriptDocument()
+        try require(open.unsavedSessions.isEmpty && fresh.id != viewID && fresh.entry == nil,
+                    "a new document starts with an independent view and save destination")
         let subtitle = Transcript.render([next], subtitle: true, origin: reopened.clips[1].origin)
         try require(subtitle.contains("00:00:00,500 --> 00:00:02,000") && !manager.fileExists(atPath: b.path),
                     "a missing recording preserves text and per-clip subtitle offsets")

@@ -17,7 +17,7 @@ On first launch, choose **Download** to fetch the three speech models from Huggi
 - **Speech recognition** — Choose **Settings → Transcription → Model** while stopped. Set the speech language in the same section. Use **Cohere 2** (default) for mixed Japanese and English. To try the Japanese-only beta, select **Haas-ja 1.5 β** and confirm the one-time download (about 1.30 GB).
 - **Meetings and videos** — Choose an input in the sidebar, then press **Start** or `⌃⌥Space`. Choose a microphone and individual Mac apps in **Settings → Input**. Muting a call does not mute DownEcho’s microphone.
 - **Recording and replay** — Enable **Save audio** before capture to save a mono WAV. Open the audio and exported SRT together with `⌘O` to replay a passage from its subtitle without running recognition again.
-- **History** — After stopping, press `⌘S` to name and save a transcript. Open it under **History** in the sidebar to restore speaker names, timestamps and audio links. To add an older recording, open the WAV and SRT together with `⌘O`, then press `⌘S`.
+- **History** — After stopping, press `⌘S` to name and save a transcript. Open it under **History** in the sidebar to restore speaker names, timestamps and audio links. When opening another file, choose a new document or append it to the current one.
 - **Resume Recording** — Open a saved transcript and choose **Resume Recording**. Each take gets a new WAV and continues the document timeline. Press `⌘S` again to keep the changes, or `⌘N` to start a separate document.
 - **Dictation** — In another app’s text field, double-tap the same `⌘` key to start or stop microphone dictation. This requires Accessibility access.
 

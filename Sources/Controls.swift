@@ -273,6 +273,12 @@ struct Preferences: View {
                 .disabled(studio.busy || !studio.readyForASR)
                 .help(L("Haas は日本語専用の試験版です。英語が混じる場合は Cohere 2 をお使いください。"))
                 .accessibilityLabel(L("音声認識モデル"))
+                if studio.switchingASR, let message = studio.loadingMessage {
+                    ProgressView(message).controlSize(.small)
+                } else if let problem = studio.modelError {
+                    Label(problem, systemImage: "exclamationmark.triangle")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                }
                 Picker(L("音声言語"), selection: Binding(
                     get: { (studio.loadingASR ?? studio.asr).language(studio.language) },
                     set: { studio.language = $0 }

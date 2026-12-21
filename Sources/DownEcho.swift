@@ -114,7 +114,13 @@ private struct RecorderBar: View {
             } else if studio.phase == .live {
                 Meters(studio: studio, levels: studio.levels)
             } else if let message = studio.loadingMessage {
-                ProgressView(message).controlSize(.small)
+                if studio.haasSetup != nil {
+                    Button(message) {
+                        studio.settingsAnchor?.window?.makeKeyAndOrderFront(nil)
+                    }.buttonStyle(.link).layoutPriority(1)
+                } else {
+                    ProgressView(message).controlSize(.small)
+                }
             } else if !studio.canToggle {
                 ProgressView().controlSize(.small)
             }
@@ -130,7 +136,7 @@ private struct RecorderBar: View {
                 Text(studio.wantsInsertion ? L("音声入力中") : studio.phase.title).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            if !studio.lines.isEmpty && studio.notice == nil {
+            if !studio.lines.isEmpty && studio.notice == nil && studio.loadingMessage == nil {
                 Text(L("%@ 文字", String(studio.characterCount))).font(.callout).monospacedDigit()
                     .foregroundStyle(.secondary).lineLimit(1)
             }
@@ -206,7 +212,7 @@ struct MainView: View {
             VStack(spacing: 0) {
                 Group {
                     if studio.lines.isEmpty { EmptyDocument(studio: studio, levels: studio.levels, targeted: targeted) }
-                    else { TranscriptView(studio: studio, cursor: studio.replay.cursor).id(studio.historyEntry?.id) }
+                    else { TranscriptView(studio: studio, cursor: studio.replay.cursor).id(studio.documentID) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(nsColor: .textBackgroundColor))
