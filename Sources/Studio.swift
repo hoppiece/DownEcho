@@ -70,7 +70,7 @@ final class Studio: ObservableObject {
     @Published private(set) var loadingASR: ASRModel?
     var switchingASR: Bool { loadingASR != nil }
     var loadingMessage: String? { loadingASR.map { L("%@ を読み込み中…", $0.title) } }
-    var settingsVisible = false
+    weak var settingsAnchor: NSView?
     @Published var haasSetup: HaasSetupRequest?
     var recognitionLanguage: SpeechLanguage { asr.language(language) }
     @Published var language = SpeechLanguage(rawValue: UserDefaults.standard.string(forKey: "speechLanguage") ?? "") ?? .auto {
@@ -272,7 +272,7 @@ final class Studio: ObservableObject {
     }
 
     private func applyInput(_ next: InputSelection) {
-        if phase == .live {
+        if phase == .live && !input.hasSameRoute(as: next) {
             guard let pipeline else { return }
             do { try connect(next.tracks, microphone: next.microphone, run: pipeline, initial: false) }
             catch {
@@ -391,7 +391,9 @@ final class Studio: ObservableObject {
                         self.error = L("Haas を読み込めないため Cohere 2 に戻しました。%@", message)
                     } else if let missing, self.whenIdle == nil {
                         // Settings may have closed while the loader checked the files.
-                        if self.settingsVisible { self.haasSetup = HaasSetupRequest(files: missing.files) }
+                        if let window = self.settingsAnchor?.window, window.isVisible, window.attachedSheet == nil {
+                            self.haasSetup = HaasSetupRequest(files: missing.files)
+                        }
                     } else {
                         self.error = message
                         if startup { self.backend = "—" }

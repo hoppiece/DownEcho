@@ -207,6 +207,18 @@ private struct AccessibilityAccess: View {
     }
 }
 
+// macOS can retain a closed Settings window without calling onDisappear.
+// The model loader must only request a sheet on a visible presenter.
+private struct SettingsAnchor: NSViewRepresentable {
+    let studio: Studio
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        studio.settingsAnchor = view
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
 struct Preferences: View {
     @ObservedObject var studio: Studio
     @State private var models = false
@@ -317,13 +329,12 @@ struct Preferences: View {
             }
         }
         .formStyle(.grouped).frame(width: 480, height: 640)
-        .onAppear {
-            studio.settingsVisible = true
-            studio.refreshMicrophones()
-        }
-        .onDisappear {
-            studio.settingsVisible = false
-            studio.haasSetup = nil
+        .background(SettingsAnchor(studio: studio))
+        .onAppear { studio.refreshMicrophones() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { event in
+            if let window = event.object as? NSWindow, window === studio.settingsAnchor?.window {
+                studio.haasSetup = nil
+            }
         }
         .onChange(of: studio.phase) { _, _ in pickApps = false }
         .sheet(item: $studio.haasSetup) { HaasSetup(studio: studio, request: $0) }
